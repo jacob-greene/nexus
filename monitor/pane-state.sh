@@ -810,12 +810,23 @@ _detect_busy() {
     # `Cogitating… ↓ 5.7k tokens` lines from past steps that have
     # since finished — they would false-trigger if we scanned the
     # whole pane.
+    #
+    # Second marker (jacob-greene/nexus#27): `esc to interrupt` in the
+    # status rows BELOW the input row. A message queued behind an
+    # in-flight turn is drawn above the input box and pushes the token
+    # counter out of the 10-row window, so the footer hint is the only
+    # busy marker left in reach. Only rows below the input row are
+    # scanned for it: they hold live chrome, never transcript, so an
+    # old `(esc to interrupt …)` spinner line in scrollback cannot
+    # match. Without this, a queued-message pane read as idle and
+    # retire-preflight passed a live worker as safe to retire.
     local plain="$1" input_ln="$2"
     local start=$(( input_ln - 10 ))
     (( start < 1 )) && start=1
     local window
     window=$(awk -v s="$start" -v e="$input_ln" 'NR>=s && NR<=e' <<<"$plain")
-    grep -qE '[↓↑] +[0-9]+(\.[0-9]+)?[kKmM]? +tokens' <<<"$window"
+    grep -qE '[↓↑] +[0-9]+(\.[0-9]+)?[kKmM]? +tokens' <<<"$window" && return 0
+    awk -v s="$input_ln" 'NR>s' <<<"$plain" | grep -qF 'esc to interrupt'
 }
 
 _detect_empty_input() {
@@ -1959,7 +1970,30 @@ fi
 #     input row; detected before the input-row search because the
 #     chevron is absent in this state. Now serves as a fallback for
 #     panes that didn't fire the StopFailure hook under our watch.
-if _detect_over_limit "$pane_plain"; then
+#
+#     Live work outranks the notice (jacob-greene/nexus#217). The
+#     scrape window slides, so a resumed agent keeps its old notice in
+#     reach for ~15 more non-blank rows while it paints a live spinner.
+#     An agent cannot be suspended and running at once, so when an
+#     input row exists and live work is painted AFTER the notice, skip
+#     the scrape and let step 3 classify. Live work is either marker
+#     `_detect_busy` reads: `esc to interrupt` below the input row
+#     (live chrome), or a token counter between the last notice row
+#     and the input row. A token row ABOVE the notice is the turn the
+#     limit cut off, not live work, and must not mask a real
+#     suspension (#217 skeptic F1). No input row is the shape where the
+#     notice replaces the box; that path is unchanged. Because the
+#     watcher records an over-limit-state.tsv row only from a
+#     `state=over-limit` verdict, this also stops a busy pane from
+#     re-latching that row.
+ol_input_ln=$(grep -nF "❯${NBSP}" <<<"$pane_plain" | tail -1 | cut -d: -f1)
+ol_notice_ln=$(grep -nE "$_OVER_LIMIT_HEADLINE_RE" <<<"$pane_plain" | tail -1 | cut -d: -f1)
+if [[ -n "$ol_input_ln" ]] \
+   && { awk -v s="$ol_input_ln" 'NR>s' <<<"$pane_plain" | grep -qF 'esc to interrupt' \
+        || awk -v s="${ol_notice_ln:-0}" -v e="$ol_input_ln" 'NR>s && NR<e' <<<"$pane_plain" \
+             | grep -qE '[↓↑] +[0-9]+(\.[0-9]+)?[kKmM]? +tokens'; }; then
+    :
+elif _detect_over_limit "$pane_plain"; then
     reset_at=$(_extract_over_limit_reset "$pane_plain") || reset_at=unknown
     [[ -n "$reset_at" ]] || reset_at=unknown
     emit over-limit "reset_at=$reset_at"

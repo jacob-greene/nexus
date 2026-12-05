@@ -176,4 +176,83 @@ QUOTED_SOURCE
     printf '%s\n' "${ESC}[38;5;244m─${ESC}[0m"
 } > idle-overlimit-text-in-scrollback-synthetic.ansi
 
+# --- busy: message queued behind an in-flight turn (jacob-greene/nexus#27) --
+# A follow-up pasted into a busy worker is QUEUED. Claude Code then replaces
+# the input row with a dim `Press up to edit queued messages` and draws the
+# queued text above the box, which pushes the spinner and its token counter
+# more than 10 rows above the input row. The one busy marker left in reach
+# is `esc to interrupt`, in the footer BELOW the input row. The input row,
+# rules and footer replicate a live cc frame byte for byte, with two footer
+# items dropped: `1 shell` (which would promote the verdict through the
+# background-shell path and mask the defect) and a `gh auth` hint. The
+# queued text is neutral filler. Before the fix this pane read as
+# `autosuggest-only` (idle); retire-preflight passed it as safe to retire.
+{
+    printf '%s\n\n' "${ESC}[38;5;174m✻${ESC}[39m ${ESC}[38;5;174mWhisking… (2m 10s · ↓ 4.1k tokens)${ESC}[39m"
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+        printf '%s\n' "  ${ESC}[48;5;237m  ${ESC}[38;5;231m   queued follow-up line $i${ESC}[39m${ESC}[49m"
+    done
+    printf '%s\n' "${ESC}[38;5;244m──────────────────────────────${ESC}[39m"
+    printf '%s\n' "${ESC}[38;5;246m❯${NBSP}${ESC}[2m${ESC}[39mPress${ESC}[0m${ESC}[39m${ESC}[49m ${ESC}[2mup${ESC}[0m${ESC}[39m${ESC}[49m ${ESC}[2mto${ESC}[0m${ESC}[39m${ESC}[49m ${ESC}[2medit${ESC}[0m${ESC}[39m${ESC}[49m ${ESC}[2mqueued${ESC}[0m${ESC}[39m${ESC}[49m ${ESC}[2mmessages${ESC}[0m${ESC}[39m${ESC}[49m"
+    printf '%s\n' "${ESC}[38;5;244m──────────────────────────────${ESC}[39m"
+    printf '%s\n' "${ESC}[39m  ${ESC}[38;5;211m⏵⏵ bypass permissions on${ESC}[38;5;246m · esc to interrupt · ← for agents · ↓ to manage${ESC}[39m"
+} > busy-queued-message-synthetic.ansi
+
+# --- idle pane quoting the busy hint ABOVE the input row (#27 guard) --------
+# The #27 fix reads `esc to interrupt` as busy, but only in the rows BELOW
+# the input row. This idle pane carries the phrase in transcript rows just
+# above the box, inside the 10-row token-counter window. It must still
+# classify `idle`: a scan that strayed above the input row would flip it.
+{
+    printf '%s\n' "${ESC}[39m● The footer reads \`esc to interrupt\` while a turn runs.${ESC}[0m"
+    printf '%s\n' "${ESC}[38;5;246m  ⎿  ✻ Whisking… (esc to interrupt)${ESC}[0m"
+    printf '%s\n\n' "${ESC}[38;5;246m✻ Brewed for 6s${ESC}[0m"
+    printf '%s\n' "${ESC}[38;5;244m─${ESC}[0m"
+    # Empty input row: chevron + NBSP + reverse-video space + reset.
+    printf '%s\n' "${ESC}[38;5;246m❯${NBSP}${ESC}[7m ${ESC}[0m${ESC}[39m${ESC}[49m"
+    printf '%s\n' "${ESC}[38;5;244m─${ESC}[0m"
+    printf '  ${ESC}[38;5;246m⏵⏵ bypass permissions on (shift+tab to cycle)${ESC}[0m\n'
+} > idle-esc-hint-in-transcript-synthetic.ansi
+
+# --- busy: resumed after an over-limit notice (jacob-greene/nexus#217) ------
+# An agent suspended by its limit and then resumed keeps the old notice on
+# screen while it works. The notice stays inside the over-limit scrape
+# window until ~15 more non-blank rows are painted. This pane carries a
+# genuine canonical notice AND a live spinner, token counter and
+# `esc to interrupt` footer. It must classify `busy`: live work outranks a
+# notice the agent has already moved past. Before the fix it read
+# `over-limit`, and the watcher recorded an over-limit-state.tsv row for
+# a working agent.
+{
+    printf '%s\n\n' "${ESC}[38;5;246m✻ Brewed for 1h 12m${ESC}[0m"
+    printf '%s\n' "${ESC}[39mYou've hit your limit · resets 3am (America/Los_Angeles)${ESC}[0m"
+    printf '%s\n\n' "${ESC}[38;5;246m/extra-usage to finish what you're working on.${ESC}[0m"
+    printf '%s\n\n' "${ESC}[39m> continue${ESC}[0m"
+    printf '%s\n\n' "${ESC}[39m● Resuming: running the test suite.${ESC}[0m"
+    printf '%s\n\n' "${ESC}[38;5;174m✻${ESC}[39m ${ESC}[38;5;174mWhisking… (1m 3s · ↓ 2.1k tokens)${ESC}[39m"
+    printf '%s\n' "${ESC}[38;5;244m─${ESC}[0m"
+    # Empty input row: chevron + NBSP + reverse-video space + reset.
+    printf '%s\n' "${ESC}[38;5;246m❯${NBSP}${ESC}[7m ${ESC}[0m${ESC}[39m${ESC}[49m"
+    printf '%s\n' "${ESC}[38;5;244m─${ESC}[0m"
+    printf '%s\n' "${ESC}[39m  ${ESC}[38;5;211m⏵⏵ bypass permissions on${ESC}[38;5;246m · esc to interrupt${ESC}[39m"
+} > busy-resumed-after-overlimit-synthetic.ansi
+
+# --- over-limit: stale token row ABOVE the notice (#217 skeptic F1) --------
+# Inverse guard for the #217 fix. A live token counter outranks the notice
+# only when it sits BELOW the notice. Here the token row is from the turn
+# the limit cut off: it sits above the notice, inside the 10-row busy
+# window, and the footer has no `esc to interrupt`. The pane is genuinely
+# suspended and must classify `over-limit`. A guard that asked only "is
+# there a token row within 10 rows of the input" read it as `busy`.
+{
+    printf '%s\n\n' "${ESC}[38;5;174m✻${ESC}[39m ${ESC}[38;5;174mWhisking… (1m 3s · ↓ 2.1k tokens)${ESC}[39m"
+    printf '%s\n' "${ESC}[39mYou've hit your limit · resets 3am (America/Los_Angeles)${ESC}[0m"
+    printf '%s\n\n' "${ESC}[38;5;246m/extra-usage to finish what you're working on.${ESC}[0m"
+    printf '%s\n' "${ESC}[38;5;244m─${ESC}[0m"
+    # Empty input row: chevron + NBSP + reverse-video space + reset.
+    printf '%s\n' "${ESC}[38;5;246m❯${NBSP}${ESC}[7m ${ESC}[0m${ESC}[39m${ESC}[49m"
+    printf '%s\n' "${ESC}[38;5;244m─${ESC}[0m"
+    printf '  ${ESC}[38;5;246m⏵⏵ bypass permissions on (shift+tab to cycle)${ESC}[0m\n'
+} > over-limit-stale-token-row-above-synthetic.ansi
+
 echo "synthesized $(ls -1 *-synthetic.ansi | wc -l) fixtures"
