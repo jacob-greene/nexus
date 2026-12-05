@@ -1975,14 +1975,23 @@ fi
 #     scrape window slides, so a resumed agent keeps its old notice in
 #     reach for ~15 more non-blank rows while it paints a live spinner.
 #     An agent cannot be suspended and running at once, so when an
-#     input row exists and `_detect_busy` fires on it, skip the scrape
-#     and let step 3 classify. No input row is the shape where the
+#     input row exists and live work is painted AFTER the notice, skip
+#     the scrape and let step 3 classify. Live work is either marker
+#     `_detect_busy` reads: `esc to interrupt` below the input row
+#     (live chrome), or a token counter between the last notice row
+#     and the input row. A token row ABOVE the notice is the turn the
+#     limit cut off, not live work, and must not mask a real
+#     suspension (#217 skeptic F1). No input row is the shape where the
 #     notice replaces the box; that path is unchanged. Because the
 #     watcher records an over-limit-state.tsv row only from a
 #     `state=over-limit` verdict, this also stops a busy pane from
 #     re-latching that row.
 ol_input_ln=$(grep -nF "❯${NBSP}" <<<"$pane_plain" | tail -1 | cut -d: -f1)
-if [[ -n "$ol_input_ln" ]] && _detect_busy "$pane_plain" "$ol_input_ln"; then
+ol_notice_ln=$(grep -nE "$_OVER_LIMIT_HEADLINE_RE" <<<"$pane_plain" | tail -1 | cut -d: -f1)
+if [[ -n "$ol_input_ln" ]] \
+   && { awk -v s="$ol_input_ln" 'NR>s' <<<"$pane_plain" | grep -qF 'esc to interrupt' \
+        || awk -v s="${ol_notice_ln:-0}" -v e="$ol_input_ln" 'NR>s && NR<e' <<<"$pane_plain" \
+             | grep -qE '[↓↑] +[0-9]+(\.[0-9]+)?[kKmM]? +tokens'; }; then
     :
 elif _detect_over_limit "$pane_plain"; then
     reset_at=$(_extract_over_limit_reset "$pane_plain") || reset_at=unknown

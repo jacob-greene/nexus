@@ -237,4 +237,22 @@ QUOTED_SOURCE
     printf '%s\n' "${ESC}[39m  ${ESC}[38;5;211m⏵⏵ bypass permissions on${ESC}[38;5;246m · esc to interrupt${ESC}[39m"
 } > busy-resumed-after-overlimit-synthetic.ansi
 
+# --- over-limit: stale token row ABOVE the notice (#217 skeptic F1) --------
+# Inverse guard for the #217 fix. A live token counter outranks the notice
+# only when it sits BELOW the notice. Here the token row is from the turn
+# the limit cut off: it sits above the notice, inside the 10-row busy
+# window, and the footer has no `esc to interrupt`. The pane is genuinely
+# suspended and must classify `over-limit`. A guard that asked only "is
+# there a token row within 10 rows of the input" read it as `busy`.
+{
+    printf '%s\n\n' "${ESC}[38;5;174m✻${ESC}[39m ${ESC}[38;5;174mWhisking… (1m 3s · ↓ 2.1k tokens)${ESC}[39m"
+    printf '%s\n' "${ESC}[39mYou've hit your limit · resets 3am (America/Los_Angeles)${ESC}[0m"
+    printf '%s\n\n' "${ESC}[38;5;246m/extra-usage to finish what you're working on.${ESC}[0m"
+    printf '%s\n' "${ESC}[38;5;244m─${ESC}[0m"
+    # Empty input row: chevron + NBSP + reverse-video space + reset.
+    printf '%s\n' "${ESC}[38;5;246m❯${NBSP}${ESC}[7m ${ESC}[0m${ESC}[39m${ESC}[49m"
+    printf '%s\n' "${ESC}[38;5;244m─${ESC}[0m"
+    printf '  ${ESC}[38;5;246m⏵⏵ bypass permissions on (shift+tab to cycle)${ESC}[0m\n'
+} > over-limit-stale-token-row-above-synthetic.ansi
+
 echo "synthesized $(ls -1 *-synthetic.ansi | wc -l) fixtures"
