@@ -103,11 +103,16 @@ Find what actually changed between `installed` and `candidate`:
 
 ```bash
 # the published changelog (the package ships one):
-GH_TOKEN=$(./monitor/mint-token.sh) gh api \
-  repos/anthropics/claude-code/contents/CHANGELOG.md \
-  --jq '.content' | base64 -d | sed -n '1,120p'
+GH_TOKEN=$(./monitor/mint-token.sh) ./monitor/cc-changelog.sh \
+  > "${TMPDIR:-/tmp}/cc-changelog.md" && sed -n '1,120p' "${TMPDIR:-/tmp}/cc-changelog.md"
 # or the npm tarball's CHANGELOG / the GitHub releases page.
 ```
+
+`monitor/cc-changelog.sh` exits 1 with a stderr message when the fetch
+yields no changelog. **A failed or empty fetch is never "no changes"** —
+stop and fix the fetch. Do not go back to base64-decoding the `.content` field:
+the changelog is over 1 MB, so the contents API returns an empty
+`content` field and that pipeline prints nothing at exit 0 (`#238`).
 
 Read every entry between the two versions, not just the top one (cc
 publishes ~daily; you may be several releases behind). Flag anything
