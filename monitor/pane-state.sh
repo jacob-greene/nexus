@@ -810,12 +810,23 @@ _detect_busy() {
     # `Cogitating… ↓ 5.7k tokens` lines from past steps that have
     # since finished — they would false-trigger if we scanned the
     # whole pane.
+    #
+    # Second marker (jacob-greene/nexus#27): `esc to interrupt` in the
+    # status rows BELOW the input row. A message queued behind an
+    # in-flight turn is drawn above the input box and pushes the token
+    # counter out of the 10-row window, so the footer hint is the only
+    # busy marker left in reach. Only rows below the input row are
+    # scanned for it: they hold live chrome, never transcript, so an
+    # old `(esc to interrupt …)` spinner line in scrollback cannot
+    # match. Without this, a queued-message pane read as idle and
+    # retire-preflight passed a live worker as safe to retire.
     local plain="$1" input_ln="$2"
     local start=$(( input_ln - 10 ))
     (( start < 1 )) && start=1
     local window
     window=$(awk -v s="$start" -v e="$input_ln" 'NR>=s && NR<=e' <<<"$plain")
-    grep -qE '[↓↑] +[0-9]+(\.[0-9]+)?[kKmM]? +tokens' <<<"$window"
+    grep -qE '[↓↑] +[0-9]+(\.[0-9]+)?[kKmM]? +tokens' <<<"$window" && return 0
+    awk -v s="$input_ln" 'NR>s' <<<"$plain" | grep -qF 'esc to interrupt'
 }
 
 _detect_empty_input() {
