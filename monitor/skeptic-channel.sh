@@ -768,8 +768,10 @@ cmd_reset() {
     (( ${#stale[@]} )) || return 0
     local ts archive
     ts=$(date +%Y-%m-%dT%H%M%S 2>/dev/null || _now_iso)
-    archive="$dir/.stale-archive-$ts"
-    mkdir -p "$archive" || die "reset: cannot create archive dir: $archive"
+    # mktemp -d adds a unique suffix: two resets in the same second must
+    # not share a dir, or the second's `mv -f` clobbers the first's DONE.
+    archive=$(mktemp -d "$dir/.stale-archive-$ts.XXXXXX") \
+        || die "reset: cannot create archive dir under: $dir"
     for f in "${stale[@]}"; do
         mv -f "$f" "$archive/" 2>/dev/null || true
     done

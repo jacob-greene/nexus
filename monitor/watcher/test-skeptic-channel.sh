@@ -1136,6 +1136,32 @@ _bp=$("$CHAN" ask "$BTASK" msg-q --message "again?" >/dev/null; \
 assert_eq "--message body keeps backslashes too" "$(tail -n 1 "$_bp")" 'a\tb\\c'
 
 # ============================================================
+echo '=== issue 22: two resets in the same second keep both rounds ==='
+# ============================================================
+# `reset` names the archive dir with one-second resolution. A `date` shim
+# pins that stamp, so the two resets below always collide on it.
+STASK=same-second-reset
+_shim="$WORK/date-shim"; mkdir -p "$_shim"
+_real_date=$(command -v date)
+cat > "$_shim/date" <<SHIM
+#!/usr/bin/env bash
+[[ "\${1:-}" == "+%Y-%m-%dT%H%M%S" ]] && { echo 2026-01-01T000000; exit 0; }
+exec "$_real_date" "\$@"
+SHIM
+chmod +x "$_shim/date"
+"$CHAN" init "$STASK" >/dev/null
+_sdir="$NEXUS_STATE_DIR/skeptic/$STASK"
+echo DONE-FROM-ROUND-A > "$_sdir/DONE"
+PATH="$_shim:$PATH" "$CHAN" reset "$STASK" >/dev/null
+echo DONE-FROM-ROUND-B > "$_sdir/DONE"
+PATH="$_shim:$PATH" "$CHAN" reset "$STASK" >/dev/null
+assert_eq "two same-second resets make two archive dirs" \
+    "$(ls -d "$_sdir"/.stale-archive-2026-01-01T000000* 2>/dev/null | wc -l | tr -d ' ')" "2"
+assert_eq "both rounds' DONE survive the archive" \
+    "$(cat "$_sdir"/.stale-archive-*/DONE 2>/dev/null | sort | tr '\n' ' ')" \
+    "DONE-FROM-ROUND-A DONE-FROM-ROUND-B "
+
+# ============================================================
 echo
 if (( FAIL == 0 )); then
     printf 'ALL TESTS PASSED (%d assertions)\n' "$PASS"
