@@ -47,6 +47,7 @@ input-text-bare-dim-synthetic.ansi
 over-limit-bottom-pinned-input-cc2.1.260.ansi
 over-limit-canonical-synthetic.ansi
 over-limit-shared-budget-cc2.1.268-synthetic.ansi
+over-limit-stale-token-row-above-synthetic.ansi
 over-limit-terse-synthetic.ansi
 over-limit-weekly-synthetic.ansi
 user-typing-synthetic.ansi
