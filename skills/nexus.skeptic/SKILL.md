@@ -527,16 +527,29 @@ do-not-close handling in [`skills/nexus.window-cleanup`](../nexus.window-cleanup
 
 The skeptic wraps up via the same `ng wrap-up` path and faces the same
 require/auto/deny logic. A **second-pass skeptic** is warranted when the
-prior pass found **substantive new issues** — a `suspect` or `refuted`
-verdict, or `--skeptic-findings` at or above the threshold
+prior pass left **substantive issues open** — a `suspect` or `refuted`
+verdict, or `--skeptic-findings-open` at or above the threshold
 (`monitor.skeptic.findings_threshold`, default 1; **floored at 1** — a
 threshold of 0 would let a clean 0-findings pass recommend itself
 forever, so the engine clamps it up).
 
+**A skeptic records two counts, and both are required.**
+`--skeptic-findings N` is the number of findings this pass raised. It is
+the record. `--skeptic-findings-open N` is the number still open at the
+end of the pass. An open finding is one that needs adjudication by
+another skeptic: the worker disputes it, or you are yourself unsure of
+it. A finding you expect the worker to fix, and that nobody disputes, is
+not open, even if the worker has not answered it yet. Only the open
+count drives recursion. `ng wrap-up`
+refuses a skeptic-role wrap-up that omits either count, or that gives an
+open count above the raised count (`jacob-greene/nexus#20`, `#42`).
+`--skeptic-decision` is a producer-path flag; the skeptic-role path
+refuses it (`#119`).
+
 **A `check` verdict is not, by itself, "substantive."** Only `suspect`
-and `refuted` auto-trigger a second pass. A `check` skeptic that wants
-its concerns to drive recursion must record them as `--skeptic-findings
->= 1`; with `check` + `findings=0` the chain **terminates** (the worker
+and `refuted` auto-trigger a second pass. A `check` skeptic whose
+findings are still disputed records them as `--skeptic-findings-open
+>= 1`; with `check` + `open=0` the chain **terminates** (the worker
 is expected to resolve the named concerns, not spawn another skeptic).
 This is deliberate: `check` means "keep, but fix these specific things
 first," which is a worker fix-pass, not necessarily another full
@@ -617,7 +630,8 @@ ng wrap-up <issue> <report-path> --repo <owner>/<repo> \
     --skeptic-target <reviewed-window> \
     --skeptic-verdict <credible|check|suspect|refuted> \
     --skeptic-depth <your-depth> \
-    --skeptic-findings <count-of-substantive-new-issues> \
+    --skeptic-findings <count-raised-this-pass> \
+    --skeptic-findings-open <count-needing-adjudication> \
     [--skeptic-orig <original-worker-window>] \  # recursive passes
     [--skeptic-pr <n>] [--skeptic-head <sha>]    # bind the verdict to a commit
 ```
@@ -767,7 +781,7 @@ file a fresh request — exactly as before.
 | Key | Env override | Default | Effect |
 |---|---|---|---|
 | `monitor.skeptic.max_depth` | `MONITOR_SKEPTIC_MAX_DEPTH` | `3` | Recursion cap. |
-| `monitor.skeptic.findings_threshold` | `MONITOR_SKEPTIC_FINDINGS_THRESHOLD` | `1` | New-findings count that (absent suspect/refuted) triggers a second pass. Floored at 1. |
+| `monitor.skeptic.findings_threshold` | `MONITOR_SKEPTIC_FINDINGS_THRESHOLD` | `1` | Open-findings count (`--skeptic-findings-open`) that (absent suspect/refuted) triggers a second pass. Floored at 1. |
 | `monitor.skeptic.enforce_auto_decision` | `MONITOR_SKEPTIC_ENFORCE_AUTO_DECISION` | `true` | When on (the default), an `auto`-mode wrap-up *fails* until the worker records a decision. Set false for advisory-only. |
 | `monitor.skeptic.rewrap_guard` | `MONITOR_SKEPTIC_REWRAP_GUARD` | `true` | When on (the default), a `require` wrap-up whose pass has ALREADY returned a verdict does not re-open the round (see "Re-wrapping up after a verdict" below). Set false to restore the unconditional pre-guard behaviour. |
 | `monitor.skeptic.await_timeout_seconds` | `MONITOR_SKEPTIC_AWAIT_TIMEOUT_SECONDS` | `900` | Per-call `await` timeout. On timeout `await` exits 4 and the worker re-enters; it bounds a single blocking call (the loop heartbeats throughout). |

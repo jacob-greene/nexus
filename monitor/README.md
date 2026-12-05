@@ -810,7 +810,7 @@ per the mode.
 `wrap-up` carries the full skeptic flag set:
 `--skeptic-decision`, `--skeptic-rationale`, `--skeptic-waive`,
 `--skeptic-role`, `--skeptic-verdict`, `--skeptic-target`,
-`--skeptic-depth`, `--skeptic-findings`.
+`--skeptic-depth`, `--skeptic-findings`, `--skeptic-findings-open`.
 
 ### Comms channel
 
@@ -898,15 +898,15 @@ A skeptic ends its pass by recording exactly one verdict via
 | `refuted` | The worker's result (or the spec it followed) is wrong. | Overturned; route the correction. Triggers a second pass. |
 
 The verdict is logged as a `skeptic-verdict` action-log event and (on
-`suspect`/`refuted`, or `--skeptic-findings >= findings_threshold`)
+`suspect`/`refuted`, or `--skeptic-findings-open >= findings_threshold`)
 drives the bounded recursion below.
 
 ### Recursion
 
 A skeptic's findings can themselves warrant scrutiny, so recursion is
 bounded by `monitor.skeptic.max_depth` (default 3). A second-pass
-skeptic spawns only on substantive new issues — a `suspect` or
-`refuted` verdict, or findings count >= `monitor.skeptic.findings_threshold`
+skeptic spawns only on substantive open issues — a `suspect` or
+`refuted` verdict, or open-findings count >= `monitor.skeptic.findings_threshold`
 (default 1). At the cap, the chain escalates to the operator rather
 than spawning again. Termination is guaranteed: depth strictly
 increments and is capped, so a review chain runs at most `max_depth+1`
@@ -917,7 +917,7 @@ passes.
 Config knobs (under `monitor.skeptic.`):
 
 - `max_depth` (default 3) — recursion ceiling.
-- `findings_threshold` (default 1; floored at 1) — findings count that
+- `findings_threshold` (default 1; floored at 1) — open-findings count that
   justifies a second pass.
 - `enforce_auto_decision` (default true) — `auto` mode refuses a wrap-up
   that records no decision + rationale (set false for advisory-only).
