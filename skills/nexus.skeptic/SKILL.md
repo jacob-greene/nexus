@@ -536,9 +536,11 @@ forever, so the engine clamps it up).
 **A skeptic records two counts, and both are required.**
 `--skeptic-findings N` is the number of findings this pass raised. It is
 the record. `--skeptic-findings-open N` is the number still open at the
-end of the pass. An open finding is one the worker disputes, or one the
-worker has not answered. A finding the worker fixed, or accepted for a
-fix-pass, is not open. Only the open count drives recursion. `ng wrap-up`
+end of the pass. An open finding is one that needs adjudication by
+another skeptic: the worker disputes it, or you are yourself unsure of
+it. A finding you expect the worker to fix, and that nobody disputes, is
+not open, even if the worker has not answered it yet. Only the open
+count drives recursion. `ng wrap-up`
 refuses a skeptic-role wrap-up that omits either count, or that gives an
 open count above the raised count (`jacob-greene/nexus#20`, `#42`).
 `--skeptic-decision` is a producer-path flag; the skeptic-role path
@@ -629,7 +631,7 @@ ng wrap-up <issue> <report-path> --repo <owner>/<repo> \
     --skeptic-verdict <credible|check|suspect|refuted> \
     --skeptic-depth <your-depth> \
     --skeptic-findings <count-raised-this-pass> \
-    --skeptic-findings-open <count-still-disputed-or-unanswered> \
+    --skeptic-findings-open <count-needing-adjudication> \
     [--skeptic-orig <original-worker-window>] \  # recursive passes
     [--skeptic-pr <n>] [--skeptic-head <sha>]    # bind the verdict to a commit
 ```
