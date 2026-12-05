@@ -1416,8 +1416,8 @@ assert_contains "stderr names the legal values"      "$stderr" \
 assert_eq       "no upload attempted"                "$(wc -c < "$UPLOAD_CAPTURE")" "0"
 
 # ---- jacob-greene/nexus#94: a non-numeric skeptic count fails loud ------
-echo '=== --skeptic-findings / --skeptic-depth non-numeric → exit 2, no upload ==='
-for _flag in --skeptic-findings --skeptic-depth; do
+echo '=== --skeptic-findings / --skeptic-findings-open / --skeptic-depth non-numeric → exit 2, no upload ==='
+for _flag in --skeptic-findings --skeptic-findings-open --skeptic-depth; do
     reset_mocks
     run_ng stdout stderr rc wrap-up 42 "$REPORT" \
            --repo override-org/override-repo $_flag three
@@ -1426,6 +1426,34 @@ for _flag in --skeptic-findings --skeptic-depth; do
                     "ng wrap-up: $_flag must be a non-negative integer, got 'three'"
     assert_eq       "$_flag three → no upload attempted" "$(wc -c < "$UPLOAD_CAPTURE")" "0"
 done
+
+# ---- jacob-greene/nexus#20, #119: the skeptic-role path refuses, loudly --
+# A missing count used to default to 0 and terminate the chain in silence.
+# --skeptic-decision used to be accepted and ignored. Each case must exit
+# non-zero BEFORE the upload, so nothing is announced on the thread.
+echo '=== --skeptic-role: missing counts / producer-only flag → refused, no upload ==='
+_sk_role=(--skeptic-role --skeptic-target w --skeptic-verdict check --skeptic-head abcdef1)
+_sk_case() { # label expected-stderr args...
+    local label="$1" want="$2"; shift 2
+    reset_mocks
+    run_ng stdout stderr rc wrap-up 42 "$REPORT" \
+           --repo override-org/override-repo "${_sk_role[@]}" "$@"
+    assert_eq       "$label → exit 1"            "$rc" "1"
+    assert_contains "$label → names the problem" "$stderr" "$want"
+    assert_eq       "$label → no upload attempted" "$(wc -c < "$UPLOAD_CAPTURE")" "0"
+}
+_sk_case "role, no --skeptic-findings" \
+    "--skeptic-role requires --skeptic-findings" --skeptic-findings-open 0
+_sk_case "role, no --skeptic-findings-open" \
+    "--skeptic-role requires --skeptic-findings-open" --skeptic-findings 3
+# Proves --skeptic-findings-open reaches the step: only a wired value can
+# exceed the raised count.
+_sk_case "role, open > raised" \
+    "--skeptic-findings-open (4) exceeds --skeptic-findings (3)" \
+    --skeptic-findings 3 --skeptic-findings-open 4
+_sk_case "role, --skeptic-decision deny" \
+    "--skeptic-decision does not apply with --skeptic-role" \
+    --skeptic-findings 4 --skeptic-findings-open 0 --skeptic-decision deny
 
 # ---- jacob-greene/nexus#134: the upload-failure text names the shape -----
 echo '=== upload fails → stderr names an ng upload fallback WITH the shape ==='
