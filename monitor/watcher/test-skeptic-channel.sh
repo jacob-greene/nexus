@@ -132,6 +132,25 @@ empty=$("$CHAN" poll task-never-seen); rc=$?
 assert_eq "poll missing channel -> rc 0" "$rc" "0"
 assert_eq "poll missing channel -> empty" "$empty" ""
 
+# #21: status on a channel that does not exist must not print the
+# all-zero line a fresh real channel prints. That line reads as "safe to
+# proceed", so a typo or a `--window` flag bound as the task lied.
+out=$("$CHAN" status task-never-seen 2>"$WORK/st.err"); rc=$?
+assert_eq "#21 status missing channel -> rc 2" "$rc" "2"
+assert_eq "#21 status missing channel -> no counters on stdout" "$out" ""
+assert_contains "#21 status missing channel -> says so on stderr" "$(cat "$WORK/st.err")" "no channel for task"
+out=$("$CHAN" status --window "$TASK" 2>/dev/null); rc=$?
+assert_eq "#21 status --window <w> -> rc 1 (flag is not a task id)" "$rc" "1"
+assert_eq "#21 status --window <w> -> no counters" "$out" ""
+# A real, empty channel still reads all zeros at rc 0.
+"$CHAN" init task-fresh-21 >/dev/null
+out=$("$CHAN" status task-fresh-21); rc=$?
+assert_eq "#21 status fresh channel -> rc 0" "$rc" "0"
+assert_eq "#21 status fresh channel -> all zeros" "$out" "open=0 ack=0 answered=0 total=0 done=0"
+# nudge reports the missing channel rather than "nothing to nudge".
+"$CHAN" nudge task-never-seen >/dev/null 2>&1
+assert_eq "#21 nudge missing channel -> rc 2" "$?" "2"
+
 # ============================================================
 echo '=== Bug 2: close clears the skeptic-pending marker (worker idle) ==='
 # ============================================================

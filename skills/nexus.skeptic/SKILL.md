@@ -426,7 +426,7 @@ ng skeptic reconcile <task>       # nudges stragglers; exit 6 if a worker never 
 ng skeptic close <task>           # drops the DONE sentinel
 
 # Status / list:
-ng skeptic status <task>      # open=N ack=A answered=M total=T done=0|1
+ng skeptic status <task>      # open=N ack=A answered=M total=T done=0|1; no channel → exit 2
 ng skeptic list <task>        # human-readable table
 ```
 

@@ -114,6 +114,7 @@
 #                                             .stale-archive-<ts>/ (no-op rc 0)
 #   list    <task-id>                         human-readable status table
 #   status  <task-id>                         machine: "open=N ack=A answered=M total=T done=0|1"
+#                                             (no channel → exit 2, no counters)
 #   nudge   <worker-window> [--task <id>] [--force] [--min-interval S]
 #   dir     <task-id>                         print the channel dir path
 #   reqfile <task-id> <req>                   resolve a req id/name → path
@@ -426,16 +427,23 @@ cmd_poll() {
     done
 }
 
+# A missing channel exits 2 with no counters. The all-zero line is the
+# reading for a fresh, real channel, so printing it for a typo or a
+# `--window` flag bound as the task told the caller "safe to proceed"
+# about a channel that does not exist (issue #21).
 cmd_status() {
     local task="${1:-}"; [[ -n "$task" ]] || die "usage: status <task-id>"
+    [[ "$task" == -* ]] && die "usage: status <task-id> (positional; got flag '$task')"
     local dir; dir=$(_channel_dir "$task")
-    local open=0 ack=0 answered=0 done=0 f
-    if [[ -d "$dir" ]]; then
-        for f in "$dir"/*.open.md;     do [[ -e "$f" ]] && open=$((open+1)); done
-        for f in "$dir"/*.ack.md;      do [[ -e "$f" ]] && ack=$((ack+1)); done
-        for f in "$dir"/*.answered.md; do [[ -e "$f" ]] && answered=$((answered+1)); done
-        [[ -e "$dir/DONE" ]] && done=1
+    if [[ ! -d "$dir" ]]; then
+        printf 'skeptic-channel: no channel for task %q (%s)\n' "$task" "$dir" >&2
+        exit 2
     fi
+    local open=0 ack=0 answered=0 done=0 f
+    for f in "$dir"/*.open.md;     do [[ -e "$f" ]] && open=$((open+1)); done
+    for f in "$dir"/*.ack.md;      do [[ -e "$f" ]] && ack=$((ack+1)); done
+    for f in "$dir"/*.answered.md; do [[ -e "$f" ]] && answered=$((answered+1)); done
+    [[ -e "$dir/DONE" ]] && done=1
     printf 'open=%d ack=%d answered=%d total=%d done=%d\n' \
         "$open" "$ack" "$answered" "$((open+ack+answered))" "$done"
 }
@@ -802,7 +810,7 @@ cmd_nudge() {
     done
     [[ "$min_interval" =~ ^[0-9]+$ ]] || die "--min-interval must be an integer"
 
-    local st; st=$(cmd_status "$task")
+    local st; st=$(cmd_status "$task") || exit $?   # no channel → 2, not "nothing to do"
     local open; open=$(sed -n 's/^open=\([0-9]*\) .*/\1/p' <<<"$st")
     [[ "$open" =~ ^[0-9]+$ ]] || open=0
     if (( open == 0 )); then
