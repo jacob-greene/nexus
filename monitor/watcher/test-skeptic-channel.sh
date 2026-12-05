@@ -1162,6 +1162,28 @@ assert_eq "both rounds' DONE survive the archive" \
     "DONE-FROM-ROUND-A DONE-FROM-ROUND-B "
 
 # ============================================================
+echo '=== issue 108: a missing body flag fails fast, never reads stdin ==='
+# ============================================================
+# An agent's stdin is never a terminal. A bare `answer` once took that as
+# "a body is piped" and blocked on `cat` forever. A FIFO held open
+# read-write gives a stdin that never reaches EOF, as in the hang.
+NTASK=no-body-probe
+"$CHAN" init "$NTASK" >/dev/null
+"$CHAN" ask "$NTASK" q --message "question" >/dev/null
+_fifo="$WORK/never-eof.fifo"; mkfifo "$_fifo"
+exec 7<>"$_fifo"
+_nout=$(timeout 10 "$CHAN" answer "$NTASK" 1 <&7 2>&1); _nrc=$?
+exec 7>&-
+assert_eq "answer with no body flag exits 1, not a timeout (124)" "$_nrc" "1"
+assert_contains "answer with no body flag prints the usage error" "$_nout" "no body:"
+_nout=$(timeout 10 "$CHAN" ask "$NTASK" q2 </dev/null 2>&1); _nrc=$?
+assert_eq "ask with no body flag exits 1" "$_nrc" "1"
+assert_contains "ask with no body flag prints the usage error" "$_nout" "no body:"
+# The explicit `-` still reads a piped body.
+_np=$(printf 'piped answer\n' | "$CHAN" answer "$NTASK" 1 -)
+assert_eq "answer - still reads a piped body" "$(tail -n 1 "$_np")" "piped answer"
+
+# ============================================================
 echo
 if (( FAIL == 0 )); then
     printf 'ALL TESTS PASSED (%d assertions)\n' "$PASS"

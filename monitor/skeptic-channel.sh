@@ -238,10 +238,12 @@ _read_body() {
         cat -- "$file"
     elif [[ -n "$text" ]]; then
         printf '%s' "$text"
-    elif (( have_dash )) || [[ ! -t 0 ]]; then
+    elif (( have_dash )); then
+        # Stdin only on an explicit `-`. An agent's stdin is never a TTY,
+        # so guessing from `! -t 0` blocked a flagless call on `cat` forever.
         cat
     else
-        die "no body: pass --file <p>, --message <t>, or pipe to stdin"
+        die "no body: pass --file <p>, --message <t>, or - to read stdin"
     fi
 }
 
