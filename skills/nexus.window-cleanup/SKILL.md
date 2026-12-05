@@ -600,10 +600,12 @@ assumption safe at the instant of the kill.
 if pf=$(monitor/retire-preflight.sh "$WIN"); then
     : # safe=1 exit 0 — proceed to the checks below, then kill
 else
-    # safe=0 / exit 2 / exit 3 — treat the window as operator-driven.
-    # Do NOT kill. Leave it, surface to the operator, re-evaluate next
-    # wake. The reason= field says why (fresh operator submit, pane
-    # user-typing/busy, valid engaged mark, or pane unverifiable).
+    # safe=0 / exit 2 / exit 3 / exit 4 — treat the window as
+    # operator-driven. Do NOT kill. Leave it, surface to the operator,
+    # re-evaluate next wake. The reason= field says why (fresh operator
+    # submit, pane user-typing/busy, valid engaged mark, or pane
+    # unverifiable). Exit 4 alone means the pane probe failed: the gate
+    # could not look, so check the window address before you retry.
     echo "retire aborted: $pf"
 fi
 ```

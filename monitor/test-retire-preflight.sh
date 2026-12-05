@@ -18,7 +18,8 @@
 #            it counts before the watcher poll attributes it (THE
 #            incident fix);
 #        (c) a valid operator-engaged mark in operator-engaged.tsv.
-#   Exit 2 on bad usage; exit 3 on a window absent from tmux.
+#   Exit 2 on bad usage; exit 3 on a window absent from tmux; exit 4
+#   (still safe=0) when the pane probe failed and the gate could not look.
 #
 # pane-state is injected via --pane-state so the suite is hermetic (no
 # tmux, no real Claude pane). The state-file checks run against the REAL
@@ -235,11 +236,16 @@ assert_contains "safe=1"            "$OUT" "safe=1"
 # ── 7. NO-GO: busy / working / blocked / unknown pane states ──────────────
 echo "## 7. active / unverifiable pane states → NO-GO"
 reset_state
-for st in busy working-background working-self-paced blocked unknown; do
+for st in busy working-background working-self-paced blocked; do
     run_preflight OUT RC act-win --pane-state "$st"
     assert_eq      "exit 1 for pane=$st" "$RC" "1"
     assert_contains "safe=0 for pane=$st" "$OUT" "safe=0"
 done
+# `unknown` means the gate could not look. It still vetoes, but with its
+# own exit code so a caller cannot read it as an active pane (#124).
+run_preflight OUT RC act-win --pane-state unknown
+assert_eq      "exit 4 for pane=unknown" "$RC" "4"
+assert_contains "safe=0 for pane=unknown" "$OUT" "safe=0"
 
 # ── 8. GO: harmless idle-family pane states with no operator signal ───────
 echo "## 8. idle-family pane states → GO"
@@ -587,6 +593,78 @@ rm -f "$SEC/pane-state.sh"
 OUT=$(PATH="$DET_STUB:$PATH" NEXUS_ROOT="$PRI" bash "$SEC/retire-preflight.sh" harness:1 \
         --state-dir "$STATE_DIR" --now "$NOW" 2>/dev/null)
 assert_contains "no own-dir detector -> falls back to NEXUS_ROOT's (pane=idle)" "$OUT" "pane=idle"
+
+echo "## 22. a failed pane probe exits 4, not 1 (#124)"
+#     Hermetic: a stub detector that fails loud the way pane-state.sh does
+#     for an unresolvable target (stderr note, empty stdout, rc 3).
+reset_state
+PF="$WORK/probefail/monitor"; mkdir -p "$PF/watcher"
+cp "$PREFLIGHT" "$PF/retire-preflight.sh"
+cp "$_test_dir"/watcher/_*.sh "$PF/watcher/" 2>/dev/null || true
+printf '#!/usr/bin/env bash\necho "pane-state.sh: no such tmux window: 1" >&2\nexit 3\n' > "$PF/pane-state.sh"
+chmod +x "$PF/pane-state.sh"
+OUT=$(PATH="$DET_STUB:$PATH" bash "$PF/retire-preflight.sh" 1 \
+        --state-dir "$STATE_DIR" --now "$NOW" 2>/dev/null); RC=$?
+assert_eq       "probe rc 3 -> exit 4 (could not look)" "$RC" "4"
+assert_contains "probe rc 3 -> safe=0"                  "$OUT" "safe=0"
+assert_contains "probe rc 3 -> pane=unknown"            "$OUT" "pane=unknown"
+assert_contains "probe rc 3 -> reason names the probe"  "$OUT" "pane probe failed (pane-state.sh rc=3)"
+
+# ---- real tmux arms (#64, #124) ------------------------------------------
+# An isolated tmux socket, so no live session is touched. The gate and
+# its real pane-state.sh both see the stub `tmux`, which pins the socket.
+if [[ -n "$REAL_TMUX" ]]; then
+    TM_BIN="$WORK/tm-bin"; mkdir -p "$TM_BIN"
+    TM_SOCK="rp-test-$$"
+    printf '#!/usr/bin/env bash\nexec %q -L %q "$@"\n' "$REAL_TMUX" "$TM_SOCK" > "$TM_BIN/tmux"
+    chmod +x "$TM_BIN/tmux"
+    tm() { env -u TMUX "$TM_BIN/tmux" "$@"; }
+    run_tm() {  # run_tm <target> — the real gate, real detector, isolated tmux
+        OUT=$(env -u TMUX -u NEXUS_ROOT PATH="$TM_BIN:$PATH" bash "$PREFLIGHT" "$1" \
+                --state-dir "$STATE_DIR" --now "$NOW" 2>/dev/null); RC=$?
+    }
+
+    echo "## 23. bare index names the window it probes (#64, real tmux)"
+    #     pane-base-index 1 + window 1 NOT active: unqualified, tmux reads
+    #     `1` as pane 1 of the active window, so the name came from window 3.
+    reset_state
+    tm -f /dev/null start-server \; set-option -g base-index 1 \; \
+        set-option -gw pane-base-index 1 \; \
+        new-session -d -s 0 -n services 'sleep 300' \; \
+        new-window -n orchestrator 'sleep 300' \; \
+        new-window -n active-win 'sleep 300'
+    run_tm 1
+    assert_contains "bare 1 -> window=services (not the active window)" "$OUT" "window=services"
+    assert_eq       "bare 1 -> exit 0"                                  "$RC"  "0"
+    run_tm 0:1
+    assert_contains "0:1 -> window=services"                            "$OUT" "window=services"
+    tm kill-server 2>/dev/null
+
+    echo "## 24. bare index in a session not named 0 fails closed (#124, real tmux)"
+    #     The name lookup fails, so the gate exits 3 (no such window)
+    #     before any name-keyed check — with or without --pane-state.
+    #     The pending marker is for the REAL window: under --pane-state the
+    #     gate once fell back to the name `0`, missed it, and said safe=1.
+    reset_state
+    mkdir -p "$STATE_DIR/skeptic/pending"; touch "$STATE_DIR/skeptic/pending/victim"
+    tm -f /dev/null new-session -d -s harness -n victim 'sleep 300'
+    run_tm 0
+    assert_eq       "bare 0 in session harness -> exit 3" "$RC"  "3"
+    assert_not_contains "bare 0 in session harness -> no safe=1" "$OUT" "safe=1"
+    OUT=$(env -u TMUX -u NEXUS_ROOT PATH="$TM_BIN:$PATH" bash "$PREFLIGHT" 0 --pane-state idle \
+            --state-dir "$STATE_DIR" --now "$NOW" 2>/dev/null); RC=$?
+    assert_eq       "bare 0 + --pane-state idle -> exit 3 (fail closed)" "$RC" "3"
+    assert_not_contains "bare 0 + --pane-state idle -> no safe=1"     "$OUT" "safe=1"
+    run_tm harness:0
+    assert_eq       "harness:0 -> exit 1 (marker found under the real name)" "$RC" "1"
+    assert_contains "harness:0 -> window=victim"           "$OUT" "window=victim"
+    rm -f "$STATE_DIR/skeptic/pending/victim"
+    run_tm harness:0
+    assert_eq       "harness:0, no marker -> exit 0 (the probe can look)" "$RC" "0"
+    tm kill-server 2>/dev/null
+else
+    echo "## 23-24. SKIPPED — no tmux binary"
+fi
 
 # ---- summary -------------------------------------------------------------
 echo
