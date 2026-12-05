@@ -640,15 +640,27 @@ if [[ -n "$REAL_TMUX" ]]; then
     assert_contains "0:1 -> window=services"                            "$OUT" "window=services"
     tm kill-server 2>/dev/null
 
-    echo "## 24. bare index in a session not named 0 exits 4 (#124, real tmux)"
+    echo "## 24. bare index in a session not named 0 fails closed (#124, real tmux)"
+    #     The name lookup fails, so the gate exits 3 (no such window)
+    #     before any name-keyed check — with or without --pane-state.
+    #     The pending marker is for the REAL window: under --pane-state the
+    #     gate once fell back to the name `0`, missed it, and said safe=1.
     reset_state
+    mkdir -p "$STATE_DIR/skeptic/pending"; touch "$STATE_DIR/skeptic/pending/victim"
     tm -f /dev/null new-session -d -s harness -n victim 'sleep 300'
     run_tm 0
-    assert_eq       "bare 0 in session harness -> exit 4" "$RC"  "4"
-    assert_contains "bare 0 in session harness -> safe=0" "$OUT" "safe=0"
+    assert_eq       "bare 0 in session harness -> exit 3" "$RC"  "3"
+    assert_not_contains "bare 0 in session harness -> no safe=1" "$OUT" "safe=1"
+    OUT=$(env -u TMUX -u NEXUS_ROOT PATH="$TM_BIN:$PATH" bash "$PREFLIGHT" 0 --pane-state idle \
+            --state-dir "$STATE_DIR" --now "$NOW" 2>/dev/null); RC=$?
+    assert_eq       "bare 0 + --pane-state idle -> exit 3 (fail closed)" "$RC" "3"
+    assert_not_contains "bare 0 + --pane-state idle -> no safe=1"     "$OUT" "safe=1"
     run_tm harness:0
-    assert_eq       "harness:0 -> exit 0 (the probe can look)" "$RC" "0"
+    assert_eq       "harness:0 -> exit 1 (marker found under the real name)" "$RC" "1"
     assert_contains "harness:0 -> window=victim"           "$OUT" "window=victim"
+    rm -f "$STATE_DIR/skeptic/pending/victim"
+    run_tm harness:0
+    assert_eq       "harness:0, no marker -> exit 0 (the probe can look)" "$RC" "0"
     tm kill-server 2>/dev/null
 else
     echo "## 23-24. SKIPPED — no tmux binary"

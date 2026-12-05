@@ -224,6 +224,14 @@ if [[ "$target" =~ ^[0-9]+$ ]] || [[ "$target" =~ ^[^:]+:[0-9]+$ ]]; then
     [[ "$target" =~ ^[0-9]+$ ]] && pane_target="0:$target"
     if (( have_tmux )); then
         win_name=$(tmux display-message -p -t "$pane_target" '#{window_name}' 2>/dev/null) || win_name=""
+        # Every later check keys on the NAME. An unresolved bare index
+        # would check the state files of a window called `0` and find
+        # nothing, so fail closed here — also under --pane-state, which
+        # skips the probe that would otherwise refuse.
+        if [[ -z "$win_name" && "$target" =~ ^[0-9]+$ ]]; then
+            printf 'retire-preflight.sh: no such tmux window: %s\n' "$pane_target" >&2
+            exit 3
+        fi
     fi
     [[ -n "$win_name" ]] || win_name="$target"
 else
