@@ -3073,7 +3073,10 @@ if [[ -n "$gh_now" || -n "$bell_now" || -n "$idle_now" || -n "$pending_now" || -
     # suspended — pasting the startup sweep into an inert pane would
     # be lost. The archive is preserved either way.
     log "startup-sweep paste start (target=${TARGET})"
-    if _over_limit_orchestrator_paused; then
+    # An emit carrying an operator comment is never held
+    # (jacob-greene/nexus#214).
+    if _over_limit_orchestrator_paused \
+       && ! _over_limit_hold_overridden "$emit_body"; then
         log "startup-sweep paste suppressed: orchestrator over-limit"
         _over_limit_record_held "$(basename "$archive_path")" "startup-sweep"
     elif paste_with_retry "$TARGET" "$emit_body"; then
@@ -4373,7 +4376,11 @@ _v2_task_compose_emit() {
             if (( full_state_due != 1 )) \
                && _compose_emit_should_suppress "$emit_body" "$reason"; then
                 :
-            elif _over_limit_orchestrator_paused; then
+            elif _over_limit_orchestrator_paused \
+                 && ! _over_limit_hold_overridden "$emit_body"; then
+                # An emit carrying an operator comment is never held:
+                # one false row held 57 emits, operator comments
+                # included (jacob-greene/nexus#214).
                 log "emit paste suppressed: orchestrator over-limit (archive=$(basename "$archive_path"))"
                 # Record the held emit in the off-time log so the special
                 # first flushed emit (the resume brief) can point the
