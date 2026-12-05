@@ -147,8 +147,10 @@
 #   2  bad usage.
 #   3  requested window does not exist in tmux (mirrors pane-state.sh
 #      issue #140: a typo'd window must fail loud, not read as "gone").
+#   4  no-go   — the pane probe failed (`pane=unknown`): the gate could
+#      not look, so this is doubt, not evidence of an active pane (#124).
 #
-# The orchestrator MUST treat exit 1, 2, AND 3 as "do not kill" — only
+# The orchestrator MUST treat exit 1, 2, 3, AND 4 as "do not kill" — only
 # a clean `safe=1` exit 0 authorizes the irreversible `tmux kill-window`.
 
 set -u
@@ -214,9 +216,14 @@ command -v tmux >/dev/null 2>&1 && have_tmux=1
 
 if [[ "$target" =~ ^[0-9]+$ ]] || [[ "$target" =~ ^[^:]+:[0-9]+$ ]]; then
     # Given an index/target — resolve the name for state-file lookups.
+    # A bare index is qualified to `0:<index>` exactly as pane-state.sh
+    # does. Unqualified, tmux may read `1` as PANE 1 of the active window
+    # (pane-base-index 1), so the name came from one window and the pane
+    # verdict from another (#64).
     pane_target="$target"
+    [[ "$target" =~ ^[0-9]+$ ]] && pane_target="0:$target"
     if (( have_tmux )); then
-        win_name=$(tmux display-message -p -t "$target" '#{window_name}' 2>/dev/null) || win_name=""
+        win_name=$(tmux display-message -p -t "$pane_target" '#{window_name}' 2>/dev/null) || win_name=""
     fi
     [[ -n "$win_name" ]] || win_name="$target"
 else
@@ -306,6 +313,7 @@ emit() {
 # grep cannot. Active states veto the kill; `unknown` (probe failed) is
 # doubt and also vetoes.
 pane_state="${pane_state_override:-}"
+pane_rc=""
 if [[ -z "$pane_state" ]]; then
     # The detector beside this script wins. NEXUS_ROOT points at the
     # primary clone in every worker session, so preferring it made a gate
@@ -318,7 +326,8 @@ if [[ -z "$pane_state" ]]; then
         pane_script="$NEXUS_ROOT/monitor/pane-state.sh"
     fi
     if [[ -n "$pane_script" && -n "$pane_target" ]]; then
-        pane_line=$("$pane_script" "$pane_target" 2>/dev/null) || pane_line=""
+        pane_rc=0
+        pane_line=$("$pane_script" "$pane_target" 2>/dev/null) || { pane_rc=$?; pane_line=""; }
         pane_state=$(printf '%s' "$pane_line" | sed -n 's/.*state=\([a-z-]*\).*/\1/p')
         # Forward the input-box text pane-state already extracted. Read it
         # from the SAME line as the verdict — never re-grep the pane here.
@@ -346,8 +355,10 @@ case "$pane_state" in
         emit 0 "$pane_state" "pane sitting on an overlay (blocked) — surface to operator, do not kill"
         exit 1 ;;
     unknown)
-        emit 0 "$pane_state" "pane-state could not be read — cannot verify safety, refusing kill"
-        exit 1 ;;
+        # Exit 4, not 1: "I could not look" must not read as "I looked
+        # and it is unsafe" (#124).
+        emit 0 "$pane_state" "pane probe failed${pane_rc:+ (pane-state.sh rc=$pane_rc)} — could not look at the pane, refusing kill"
+        exit 4 ;;
     *)
         : ;;   # idle / autosuggest-only / empty / absent / over-limit / idle-orphan-async → continue
 esac
