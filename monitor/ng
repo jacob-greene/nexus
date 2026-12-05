@@ -2230,6 +2230,8 @@ _wrapup_skeptic_step() {
             printf '  exit 4  → timed out with nothing pending: RE-ENTER await.\n'
             printf '  exit 10 → DONE sentinel: the skeptic closed the channel; stop\n'
             printf '            looping and proceed to retire.\n'
+            printf '  exit 2  → no skeptic is pending (the verdict already cleared your\n'
+            printf '            marker); stop looping. Do not re-enter await.\n'
             ;;
         denied-spawn)
             ( cmd_log_action monitor --event skeptic-decision \

@@ -327,6 +327,7 @@ assert_eq "#70 nudge acked-unanswered -> one paste" "$(wc -l <"$PASTE_LOG" | tr 
 assert_contains "#70 paste names the answer step" "$(cat "$PASTE_LOG")" "skeptic-channel.sh answer $AKTASK"
 assert_contains "#70 paste names the await re-entry" "$(cat "$PASTE_LOG")" "skeptic-channel.sh await $AKTASK"
 assert_contains "#70 nudge reports 1 pending" "$out" "1 pending skeptic request(s)"
+assert_contains "#70 paste says the request is acked but unanswered" "$(cat "$PASTE_LOG")" "but have not answered them"
 # Once answered, nothing is left to nudge about.
 "$CHAN" answer "$AKTASK" 1 --message "done" >/dev/null
 : > "$PASTE_LOG"
