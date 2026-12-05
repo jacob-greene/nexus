@@ -68,6 +68,7 @@
 #                                [--skeptic-role --skeptic-target <window>
 #                                 --skeptic-verdict credible|check|suspect|refuted
 #                                 --skeptic-depth N --skeptic-findings N
+#                                 --skeptic-findings-open N
 #                                 --skeptic-orig <original-worker-window>
 #                                 --skeptic-head <sha> --skeptic-pr <n>]
 #                # one-shot end-of-task: upload report + post link
@@ -380,7 +381,7 @@ _usage_for() {
         cmd_show)           echo "usage: ng show <comment-id> [--repo <owner/name>] [--meta]" ;;
         cmd_comment_edit)   echo "usage: ng comment-edit <comment-id> (--expect-updated-at <ts> | --force) [--repo <owner/name>] [--body-file <path>]   # CAS: exit 4 on concurrent edit; get <ts> from \`ng show <id> --meta\`" ;;
         cmd_upload)         echo "usage: ng upload <local-path> [--issue N] [--repo-path <path>] [--shape pin|latest] [--message <msg>]" ;;
-        cmd_wrap_up)        echo "usage: ng wrap-up <issue> <report-path> [--trigger-comment <id>] [--repo <owner/name>] [--trigger-repo <owner/name>] [--comment-body-file <path>|--no-comment] [--allow-stub] [--retain <reason>|--no-retain] [--shape pin|latest] [--skeptic-decision require|deny --skeptic-rationale <why>] [--skeptic-waive <reason>] [--skeptic-contradicted <what/why>] [--skeptic-new-round] [--skeptic-role --skeptic-target <window> --skeptic-verdict credible|check|suspect|refuted --skeptic-depth N --skeptic-findings N --skeptic-orig <window> --skeptic-head <sha> --skeptic-pr <n>]" ;;
+        cmd_wrap_up)        echo "usage: ng wrap-up <issue> <report-path> [--trigger-comment <id>] [--repo <owner/name>] [--trigger-repo <owner/name>] [--comment-body-file <path>|--no-comment] [--allow-stub] [--retain <reason>|--no-retain] [--shape pin|latest] [--skeptic-decision require|deny --skeptic-rationale <why>] [--skeptic-waive <reason>] [--skeptic-contradicted <what/why>] [--skeptic-new-round] [--skeptic-role --skeptic-target <window> --skeptic-verdict credible|check|suspect|refuted --skeptic-depth N --skeptic-findings N --skeptic-findings-open N --skeptic-orig <window> --skeptic-head <sha> --skeptic-pr <n>]" ;;
         cmd_report_init)    echo "usage: ng report-init <slug> [--project <name>] [--issue <#>] [--comment-id <id>] [--reports-dir <path>]" ;;
         cmd_report_check)   echo "usage: ng report-check <path> [--allow-todo]" ;;
         cmd_fetch_asset)    echo "usage: ng fetch-asset <user-attachments URL> [--out PATH] [--image-only]" ;;
@@ -1739,13 +1740,13 @@ _skeptic_spawn_cmd() {
 # config monitor.skeptic.enforce_auto_decision is truthy.
 # Args: issue source_window repo
 #       role decision rationale waive verdict target depth findings orig
-#       contradicted new_round head pr
+#       contradicted new_round head pr findings_open
 _wrapup_skeptic_step() {
     local issue="$1" source_window="$2" repo="$3"
     local f_role="$4" f_decision="$5" f_rationale="$6" f_waive="$7"
     local f_verdict="$8" f_target="$9" f_depth="${10}" f_findings="${11}"
     local f_orig="${12:-}" f_contradicted="${13:-}" f_new_round="${14:-0}"
-    local f_head="${15:-}" f_pr="${16:-}"
+    local f_head="${15:-}" f_pr="${16:-}" f_findings_open="${17:-}"
     [[ "$f_new_round" == "1" ]] || f_new_round=0
 
     # Request-intent signal for cmd_wrap_up's "Step 2b" (spawn-skeptic
@@ -1795,8 +1796,36 @@ _wrapup_skeptic_step() {
         esac
         local reviewed="$target"
         [[ -n "$reviewed" ]] || reviewed="<unknown-target>"
-        local findings="${f_findings:-0}"
-        [[ "$findings" =~ ^[0-9]+$ ]] || findings=0
+        # --skeptic-decision is a producer-path flag. Refuse it here
+        # rather than accept and ignore it (jacob-greene/nexus#119). A
+        # skeptic states whether a further pass is needed through
+        # --skeptic-findings-open.
+        if [[ -n "$f_decision" ]]; then
+            echo "ng wrap-up: --skeptic-decision does not apply with --skeptic-role, got '$f_decision'" >&2
+            echo "  state the findings that still need adjudication with --skeptic-findings-open N" >&2
+            return 1
+        fi
+        # Both counts are REQUIRED (jacob-greene/nexus#20, #42). A missing
+        # count used to default to 0 in silence, and 0 terminates the chain.
+        #   --skeptic-findings N       findings this pass raised (the record)
+        #   --skeptic-findings-open N  findings still OUTSTANDING: disputed
+        #                              by the worker or unanswered. A finding
+        #                              fixed, or accepted for a fix-pass, is
+        #                              not open. This count drives the gate.
+        local findings="$f_findings" findings_open="$f_findings_open"
+        if [[ ! "$findings" =~ ^[0-9]+$ ]]; then
+            echo "ng wrap-up: --skeptic-role requires --skeptic-findings <count-raised>, got '${findings}'" >&2
+            return 1
+        fi
+        if [[ ! "$findings_open" =~ ^[0-9]+$ ]]; then
+            echo "ng wrap-up: --skeptic-role requires --skeptic-findings-open <count-still-outstanding>, got '${findings_open}'" >&2
+            echo "  open = disputed by the worker or unanswered; fixed or accepted findings are not open" >&2
+            return 1
+        fi
+        if (( findings_open > findings )); then
+            echo "ng wrap-up: --skeptic-findings-open ($findings_open) exceeds --skeptic-findings ($findings)" >&2
+            return 1
+        fi
         # The chain root. Defaults to the immediately-reviewed window —
         # the FIRST skeptic's target IS the original deliverable, so when
         # provenance carries no `orig` they coincide.
@@ -1848,6 +1877,7 @@ _wrapup_skeptic_step() {
             --extra "verdict=$verdict" \
             --extra "depth=$depth" \
             --extra "findings=$findings" \
+            --extra "findings-open=$findings_open" \
             --extra "head=${head_sha:-unknown}" \
             --extra "head-source=${head_sha:+$head_src}" \
             --extra "pr=$f_pr" \
@@ -1905,6 +1935,7 @@ _wrapup_skeptic_step() {
         printf 'verdict         : %s\n' "$verdict"
         printf 'depth           : %s\n' "$depth"
         printf 'new findings    : %s\n' "$findings"
+        printf 'open findings   : %s\n' "$findings_open"
         if [[ -n "$head_sha" ]]; then
             printf 'validated head  : %s (%s)\n' "$head_sha" "$head_src"
         else
@@ -1914,8 +1945,10 @@ _wrapup_skeptic_step() {
         [[ -n "$f_pr" ]] && printf 'pull request    : %s\n' "$f_pr"
 
         # Bounded recursion. A second-pass skeptic is warranted only when
-        # this pass found SUBSTANTIVE NEW issues (suspect/refuted verdict,
-        # or findings >= threshold) AND depth is below the cap. This is
+        # this pass left SUBSTANTIVE issues open (suspect/refuted verdict,
+        # or OPEN findings >= threshold) AND depth is below the cap. A
+        # finding raised and then fixed or accepted is not open, so it
+        # does not recurse (jacob-greene/nexus#42). This is
         # the diminishing-returns rule + the termination guarantee: depth
         # strictly increments and is capped, so the chain ends after at
         # most max_depth+1 passes.
@@ -1931,7 +1964,7 @@ _wrapup_skeptic_step() {
         local substantive=0
         if [[ "$verdict" == "suspect" || "$verdict" == "refuted" ]]; then
             substantive=1
-        elif (( findings >= thresh )); then
+        elif (( findings_open >= thresh )); then
             substantive=1
         fi
 
@@ -1972,9 +2005,9 @@ _wrapup_skeptic_step() {
                 [[ -n "$f_contradicted" ]] \
                     && _SK_SPAWN_REASONS="second-pass-dispute,worker-contradiction"
             fi
-            printf '\nSECOND-PASS SKEPTIC RECOMMENDED — this pass found substantive new issues\n'
-            printf '(verdict=%s, findings=%s) at depth %s (cap %s). The next skeptic reviews the\n' \
-                "$verdict" "$findings" "$depth" "$max_depth"
+            printf '\nSECOND-PASS SKEPTIC RECOMMENDED — this pass left substantive issues open\n'
+            printf '(verdict=%s, findings=%s, open=%s) at depth %s (cap %s). The next skeptic reviews the\n' \
+                "$verdict" "$findings" "$findings_open" "$depth" "$max_depth"
             printf 'WHOLE chain — the original worker `%s` AND this skeptic — and adjudicates\n' "$orig_eff"
             printf 'any worker↔skeptic disagreement. The orchestrator should spawn:\n\n'
             _skeptic_spawn_cmd "${source_window:-<this-skeptic-window>}" "$next" "$orig_eff"
@@ -2007,8 +2040,8 @@ _wrapup_skeptic_step() {
         else
             # Clean termination. All markers (reviewed, orig, self) were
             # already cleared above on the verdict — nothing to release.
-            printf '\nSkeptic chain TERMINATES: no substantive new issues (verdict=%s, findings=%s).\n' \
-                "$verdict" "$findings"
+            printf '\nSkeptic chain TERMINATES: no substantive open issues (verdict=%s, findings=%s, open=%s).\n' \
+                "$verdict" "$findings" "$findings_open"
         fi
         return 0
     fi
@@ -2532,6 +2565,7 @@ cmd_wrap_up() {
     # the worker's spawn-stamped mode (provenance record) or `auto`.
     local sk_decision="" sk_rationale="" sk_waive="" sk_contradicted=""
     local sk_role=0 sk_verdict="" sk_target="" sk_depth="" sk_findings="" sk_orig=""
+    local sk_findings_open=""
     local sk_new_round=0 sk_head="" sk_pr=""
     while (( $# > 0 )); do
         case "$1" in
@@ -2568,6 +2602,7 @@ cmd_wrap_up() {
             --skeptic-target)    sk_target="${2:-}";        shift 2 ;;
             --skeptic-depth)     sk_depth="${2:-}";         shift 2 ;;
             --skeptic-findings)  sk_findings="${2:-}";      shift 2 ;;
+            --skeptic-findings-open) sk_findings_open="${2:-}"; shift 2 ;;
             --skeptic-orig)      sk_orig="${2:-}";          shift 2 ;;
             # --skeptic-head <sha>: the commit this verdict covers
             # (jacob-greene/nexus#155). Recorded in the skeptic-verdict event
@@ -2589,11 +2624,15 @@ cmd_wrap_up() {
     esac
     # A non-numeric count must fail loud here (jacob-greene/nexus#94).
     # Further down, _wrapup_skeptic_step coerces it to 0 in silence, and
-    # findings=0 TERMINATES the skeptic chain. Unset stays allowed.
+    # findings=0 TERMINATES the skeptic chain. Unset stays allowed here;
+    # the skeptic-role path requires both counts (jacob-greene/nexus#20).
     local _sk_numflag _sk_numval
-    for _sk_numflag in findings depth; do
-        if [[ "$_sk_numflag" == findings ]]; then _sk_numval="$sk_findings"
-        else _sk_numval="$sk_depth"; fi
+    for _sk_numflag in findings findings-open depth; do
+        case "$_sk_numflag" in
+            findings)      _sk_numval="$sk_findings" ;;
+            findings-open) _sk_numval="$sk_findings_open" ;;
+            *)             _sk_numval="$sk_depth" ;;
+        esac
         if [[ -n "$_sk_numval" && ! "$_sk_numval" =~ ^[0-9]+$ ]]; then
             echo "ng wrap-up: --skeptic-$_sk_numflag must be a non-negative integer, got '$_sk_numval'" >&2
             exit 2
@@ -2692,6 +2731,7 @@ cmd_wrap_up() {
         "$sk_role" "$sk_decision" "$sk_rationale" "$sk_waive" \
         "$sk_verdict" "$sk_target" "$sk_depth" "$sk_findings" "$sk_orig" \
         "$sk_contradicted" "$sk_new_round" "$sk_head" "$sk_pr" \
+        "$sk_findings_open" \
         || return $?
 
     # Step 1: upload the report. Stdout = URL; stderr = progress + errors.

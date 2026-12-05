@@ -1509,7 +1509,7 @@ monitor:
     # unconditional pre-guard behaviour. Default true. Env:
     # MONITOR_SKEPTIC_REWRAP_GUARD.
     rewrap_guard: true
-    # Minimum substantive NEW findings in a skeptic pass to warrant a
+    # Minimum OPEN findings (--skeptic-findings-open) in a skeptic pass to warrant a
     # further recursive pass. Floored at 1 — a 0 would recommend a
     # second pass even on a clean run, defeating the diminishing-returns
     # rule. Default 1. Env: MONITOR_SKEPTIC_FINDINGS_THRESHOLD.
