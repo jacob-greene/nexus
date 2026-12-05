@@ -4684,6 +4684,17 @@ cmd_log_action() {
         --arg event "$event" \
         --arg note "$note" \
         '{ts:$ts, agent:$agent, event:$event} + (if $note != "" then {note:$note} else {} end)')
+    # Stamp the tmux window the call came from. `agent` is a free-form
+    # label (workers and the orchestrator both write `monitor`), so
+    # this is the only field that says WHO wrote the row. The watcher
+    # reads it to disprove a false orchestrator over-limit row: a write
+    # from the orchestrator's window is a tool call that succeeded
+    # (jacob-greene/nexus#214). Omitted outside tmux.
+    local writer_window
+    writer_window=$(_report_tmux_window)
+    if [[ -n "$writer_window" ]]; then
+        json=$(jq -c --arg w "$writer_window" '. + {"writer-window": $w}' <<<"$json")
+    fi
     # Fold any --extra k=v flags into the object.
     local kv k v
     for kv in "${extras[@]}"; do
