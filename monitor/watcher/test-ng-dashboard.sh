@@ -804,15 +804,30 @@ assert_contains  "header reports total bytes"        "$out" "bytes"
 assert_contains  "table has an entries column"       "$out" "entries"
 assert_contains  "unheaded content shows as preamble" "$out" "(preamble)"
 assert_contains  "states the budget"                 "$out" "budget"
-assert_contains  "points at the cache file"          "$out" "dashboard.md"
 # THE POINT: the body must not reach stdout — that is the context blowout
 # `--stat` exists to prevent.
 assert_not_contains "body line 1 NOT printed"        "$out" "old middle line 1"
 assert_not_contains "body line 2 NOT printed"        "$out" "old middle line 2"
-# The cache is still written, so an agent can read the text deliberately.
-assert_file_exists "cache still written under --stat" "$WORK/state/dashboard.md"
-cached_middle=$(<"$WORK/state/dashboard.md")
-assert_contains  "cache holds the real body"         "$cached_middle" "old middle line 1"
+# The live body is snapshotted to its OWN file, so an agent can read the
+# text deliberately without `--stat` touching the working copy (#67).
+assert_contains  "points at the live snapshot"       "$out" "dashboard.live.md"
+assert_file_exists "live snapshot written under --stat" "$WORK/state/dashboard.live.md"
+cached_middle=$(<"$WORK/state/dashboard.live.md")
+assert_contains  "snapshot holds the real body"      "$cached_middle" "old middle line 1"
+
+# #67: `--stat` must not clobber an unpushed edit in the working copy.
+# Repro from the issue: `get` seeds .state/dashboard.md, the agent edits
+# it in place, then checks the size with `--stat`.
+echo '=== ng dashboard get --stat → leaves the working copy untouched (#67) ==='
+rm -rf "$WORK/state"
+run_ng out err rc dashboard get
+printf 'MY UNPUSHED REWRITE\n' >> "$WORK/state/dashboard.md"
+before=$(<"$WORK/state/dashboard.md")
+run_ng out err rc dashboard get --stat
+assert_eq        "exit 0"                            "$rc" "0"
+after=$(<"$WORK/state/dashboard.md")
+assert_eq        "working copy byte-identical"       "$after" "$before"
+assert_contains  "unpushed edit survives --stat"     "$after" "MY UNPUSHED REWRITE"
 
 echo '=== ng dashboard get --bogus → exit 1, unknown flag ==='
 run_ng out err rc dashboard get --bogus

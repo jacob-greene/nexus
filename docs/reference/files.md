@@ -212,6 +212,7 @@ watcher launch.
 | `last-change.txt` | Cache of the most recent emit body | overwritten each emit |
 | `action-log.jsonl` | Append-only JSONL trace of meaningful actions (`{ts,agent,event,...}`) | manual rotation |
 | `dashboard.md` | Cache of the dashboard middle (between `NEXUS_DASHBOARD_START`/`END` markers) | overwritten on `ng dashboard get/put` |
+| `dashboard.live.md` | Snapshot of the live dashboard middle, read-only for agents | overwritten on `ng dashboard get --stat` |
 | `dashboard-updated.ts` | ISO timestamp of the last successful `ng dashboard put` | overwritten each push |
 | `processed-comments.txt` | Local cache of `comment:<id>` / `issue:<n>` entries already reacted on (propagation-lag guard) | append-only |
 | `watcher-unstick.log` | Auto-unstick action log — one line per detection / send-Enter / backoff / cascade / heads-up / ack | manual rotation |
