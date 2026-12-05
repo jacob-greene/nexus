@@ -238,10 +238,12 @@ _read_body() {
         cat -- "$file"
     elif [[ -n "$text" ]]; then
         printf '%s' "$text"
-    elif (( have_dash )) || [[ ! -t 0 ]]; then
+    elif (( have_dash )); then
+        # Stdin only on an explicit `-`. An agent's stdin is never a TTY,
+        # so guessing from `! -t 0` blocked a flagless call on `cat` forever.
         cat
     else
-        die "no body: pass --file <p>, --message <t>, or pipe to stdin"
+        die "no body: pass --file <p>, --message <t>, or - to read stdin"
     fi
 }
 
@@ -575,7 +577,9 @@ cmd_answer() {
     # .open.md → .answered.md (the rename is the completion signal).
     local dst="${src%.${src_state}.md}.answered.md"
     local tmp; tmp=$(mktemp "${dst}.XXXXXX") || die "answer: mktemp failed"
-    awk -v ans="$body" -v ts="$(_now_iso)" '
+    # The body reaches awk through ENVIRON, not `awk -v`: -v applies escape
+    # processing, which drops or rewrites every backslash in the reply.
+    SKEPTIC_ANS="$body" awk -v ts="$(_now_iso)" '
         BEGIN { in_fm=0 }
         NR==1 && $0=="---" { in_fm=1; print; next }
         in_fm && $0=="---" { in_fm=0; print "answered: " ts; print; next }
@@ -583,7 +587,7 @@ cmd_answer() {
         # Drop the awaiting placeholder; the appended answer replaces it.
         /^_\(awaiting/ { next }
         { print }
-        END { print ""; print ans }
+        END { print ""; print ENVIRON["SKEPTIC_ANS"] }
     ' "$src" > "$tmp" || { rm -f "$tmp"; die "answer: failed to compose response"; }
     mv -f "$tmp" "$dst" || { rm -f "$tmp"; die "answer: rename to $dst failed"; }
     rm -f "$src" 2>/dev/null || true
@@ -766,8 +770,10 @@ cmd_reset() {
     (( ${#stale[@]} )) || return 0
     local ts archive
     ts=$(date +%Y-%m-%dT%H%M%S 2>/dev/null || _now_iso)
-    archive="$dir/.stale-archive-$ts"
-    mkdir -p "$archive" || die "reset: cannot create archive dir: $archive"
+    # mktemp -d adds a unique suffix: two resets in the same second must
+    # not share a dir, or the second's `mv -f` clobbers the first's DONE.
+    archive=$(mktemp -d "$dir/.stale-archive-$ts.XXXXXX") \
+        || die "reset: cannot create archive dir under: $dir"
     for f in "${stale[@]}"; do
         mv -f "$f" "$archive/" 2>/dev/null || true
     done
