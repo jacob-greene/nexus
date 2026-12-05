@@ -20,6 +20,8 @@
 #     before first_seen, a write from another window, a `watcher`
 #     agent row, and a legacy row with no writer-window
 #   - a `session:window` row target matches a bare window name
+#   - a `paste-followup` into the row's own window (automation in the
+#     orchestrator pane) does not disprove the row
 #   - an emit body with an eligible-comment row overrides the hold;
 #     bodies without one do not
 #   - both main.sh paste gates consult the override
@@ -153,6 +155,27 @@ expect_released "a malformed line does not hide a later orchestrator write"
 seed_row 600
 rm -f "$ALOG"
 expect_paused "missing action log keeps the hold"
+
+echo '=== automation in the orchestrator pane does not disprove the row ==='
+# A detached timer started in the orchestrator pane inherits its
+# TMUX_PANE, so its `paste-followup` into that pane is stamped
+# writer-window=orchestrator although no model turn ran.
+seed_row 600
+( setsid env -u NEXUS_ROOT NEXUS_STATE_DIR="$STATE_DIR" TMUX=fake TMUX_PANE=%2 \
+    MOCK_WINDOW_NAME=orchestrator \
+    "$NG" log-action monitor --event paste-followup \
+        --extra window=orchestrator >/dev/null 2>&1 )
+got=$(tail -1 "$ALOG" | jq -r '."writer-window" // "MISSING"')
+assert_eq "precondition: background write stamped as the orchestrator" "$got" "orchestrator"
+expect_paused "paste-followup into the row's own window keeps the hold"
+seed_row 600
+printf '{"ts":"%s","agent":"monitor","event":"paste-followup","window":"nexus:orchestrator","writer-window":"orchestrator"}\n' \
+    "$(iso "$(( $(date +%s) - 60 ))")" >> "$ALOG"
+expect_paused "session-qualified self-paste keeps the hold"
+seed_row 600
+printf '{"ts":"%s","agent":"monitor","event":"paste-followup","window":"worker-a","writer-window":"orchestrator"}\n' \
+    "$(iso "$(( $(date +%s) - 60 ))")" >> "$ALOG"
+expect_released "orchestrator paste-followup into a worker releases the hold"
 
 echo '=== an operator comment overrides the hold ==='
 body="$WORK/body"

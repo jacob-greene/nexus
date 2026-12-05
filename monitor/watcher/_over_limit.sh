@@ -626,7 +626,11 @@ _over_limit_orchestrator_paused() {
 #
 # Every doubt keeps the hold: no jq, no log, no stamped row, a
 # malformed line, or a `watcher` row (the watcher is not the
-# orchestrator, whatever pane it was launched from). Only the tail of
+# orchestrator, whatever pane it was launched from). A `paste-followup`
+# into the row's own window is ignored too: the orchestrator never
+# pastes into itself, so that row comes from automation, such as a
+# detached timer started in its pane, which inherits its TMUX_PANE
+# (skeptic finding on jacob-greene/nexus#247). Only the tail of
 # the log is read, so the cost stays flat as the log grows.
 _over_limit_orchestrator_wrote_since() {
     local window="$1" since="$2" log name ts epoch
@@ -644,6 +648,8 @@ _over_limit_orchestrator_wrote_since() {
         | jq -rR --arg w "$name" '
             fromjson? | select(type == "object")
             | select(."writer-window" == $w and .agent != "watcher")
+            | select((.event == "paste-followup"
+                      and ((.window // "") | split(":") | last) == $w) | not)
             | .ts // empty' 2>/dev/null \
         | tail -n 1)
     [[ -n "$ts" ]] || return 1
