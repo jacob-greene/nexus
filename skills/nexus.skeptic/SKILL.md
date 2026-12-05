@@ -411,7 +411,7 @@ monitor/skeptic-channel.sh ask <task> <slug> --message "Why lr=1e-4 when the spe
 ng skeptic ask <task> <slug> --file question.md          # or pipe via -
 
 # WORKER blocks until a request lands, acks it (→ .ack.md), exits:
-ng skeptic await <task>           # exit 0 acked; exit 10 DONE; exit 4 timeout (re-enter)
+ng skeptic await <task>           # exit 0 acked; exit 10 DONE; exit 4 timeout (re-enter); exit 2 no skeptic pending
 
 # Worker answers (appends reply, renames .ack.md → .answered.md — the signal):
 ng skeptic answer <task> 1 --message "Confirmed config drift; fixed to 5e-5."
@@ -426,7 +426,7 @@ ng skeptic reconcile <task>       # nudges stragglers; exit 6 if a worker never 
 ng skeptic close <task>           # drops the DONE sentinel
 
 # Status / list:
-ng skeptic status <task>      # open=N ack=A answered=M total=T done=0|1
+ng skeptic status <task>      # open=N ack=A answered=M total=T done=0|1; no channel → exit 2
 ng skeptic list <task>        # human-readable table
 ```
 
@@ -438,7 +438,9 @@ with a new slug.
 into): **0** — it acked open request(s) (now `*.ack.md`); read each,
 `answer` them, then RE-ENTER await. **4** — timed out with nothing
 pending; RE-ENTER await. **10** — `DONE` sentinel; the skeptic closed the
-channel, stop looping and retire. **2** — bad task/channel. While parked
+channel, stop looping and retire. **2** — bad task/channel, or no
+skeptic is pending for the task (no pending marker, and no request or
+`DONE` in the channel); nothing can ever arrive, so do NOT re-enter. While parked
 in `await` the loop refreshes the worker's skeptic-pending marker mtime
 every poll — that heartbeat is what the watcher reads to classify the
 worker `parked-awaiting-skeptic` (below).

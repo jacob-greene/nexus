@@ -122,15 +122,59 @@ DTASK=worker-delta
 "$CHAN" await "$DTASK" --once >/dev/null
 assert_eq "re-await acks the new request" "$("$CHAN" status "$DTASK")" "open=0 ack=1 answered=0 total=1 done=0"
 # await with NO request and NO DONE times out (exit 4) so the worker re-enters.
+# The pending marker is what the require gate writes before the worker
+# parks; without it the await is refused (#80, below).
 ETASK=worker-empty
 "$CHAN" init "$ETASK" >/dev/null
+mkdir -p "$NEXUS_STATE_DIR/skeptic/pending"; printf '1' > "$NEXUS_STATE_DIR/skeptic/pending/$ETASK"
 "$CHAN" await "$ETASK" --timeout 1 --interval 1 >/dev/null 2>&1
 assert_eq "await with nothing pending -> exit 4 (re-enter)" "$?" "4"
+rm -f "$NEXUS_STATE_DIR/skeptic/pending/$ETASK"
+
+# #80: await with NO pending marker and NO request or DONE can never end.
+# Nothing will write to the channel, and the heartbeat only touches a
+# marker, so the park is invisible to the watcher. Refuse it (exit 2),
+# and do not create the channel dir (status would then read all zeros).
+SATASK=self-await-80
+out=$("$CHAN" await "$SATASK" --timeout 1 --interval 1 2>&1); rc=$?
+assert_eq "#80 await, no marker, no channel -> rc 2 (refused)" "$rc" "2"
+assert_contains "#80 refusal says no skeptic is pending" "$out" "no skeptic is pending"
+assert_nofile "#80 refused await does not create the channel dir" "$NEXUS_STATE_DIR/skeptic/$SATASK"
+# Same for an existing but empty channel (init'd, nothing ever asked).
+out=$("$CHAN" await "$ETASK" --once 2>&1); rc=$?
+assert_eq "#80 await, no marker, empty channel -> rc 2 (refused)" "$rc" "2"
+# Content still makes the await legitimate without a marker: an open
+# request is delivered, and a DONE is terminal.
+"$CHAN" ask "$SATASK" q --message "a real request" >/dev/null
+"$CHAN" await "$SATASK" --once >/dev/null 2>&1
+assert_eq "#80 await, no marker, open request -> rc 0 (acked)" "$?" "0"
+"$CHAN" close "$SATASK" >/dev/null
+"$CHAN" await "$SATASK" --once >/dev/null 2>&1
+assert_eq "#80 await, no marker, DONE -> rc 10" "$?" "10"
 
 # poll on a never-initialised task is silent + rc 0 (no channel yet).
 empty=$("$CHAN" poll task-never-seen); rc=$?
 assert_eq "poll missing channel -> rc 0" "$rc" "0"
 assert_eq "poll missing channel -> empty" "$empty" ""
+
+# #21: status on a channel that does not exist must not print the
+# all-zero line a fresh real channel prints. That line reads as "safe to
+# proceed", so a typo or a `--window` flag bound as the task lied.
+out=$("$CHAN" status task-never-seen 2>"$WORK/st.err"); rc=$?
+assert_eq "#21 status missing channel -> rc 2" "$rc" "2"
+assert_eq "#21 status missing channel -> no counters on stdout" "$out" ""
+assert_contains "#21 status missing channel -> says so on stderr" "$(cat "$WORK/st.err")" "no channel for task"
+out=$("$CHAN" status --window "$TASK" 2>/dev/null); rc=$?
+assert_eq "#21 status --window <w> -> rc 1 (flag is not a task id)" "$rc" "1"
+assert_eq "#21 status --window <w> -> no counters" "$out" ""
+# A real, empty channel still reads all zeros at rc 0.
+"$CHAN" init task-fresh-21 >/dev/null
+out=$("$CHAN" status task-fresh-21); rc=$?
+assert_eq "#21 status fresh channel -> rc 0" "$rc" "0"
+assert_eq "#21 status fresh channel -> all zeros" "$out" "open=0 ack=0 answered=0 total=0 done=0"
+# nudge reports the missing channel rather than "nothing to nudge".
+"$CHAN" nudge task-never-seen >/dev/null 2>&1
+assert_eq "#21 nudge missing channel -> rc 2" "$?" "2"
 
 # ============================================================
 echo '=== Bug 2: close clears the skeptic-pending marker (worker idle) ==='
@@ -267,6 +311,29 @@ assert_eq "rate-limited nudge -> still one paste" "$(wc -l <"$PASTE_LOG" | tr -d
 "$CHAN" nudge "$NTASK" --force >/dev/null 2>&1
 assert_eq "forced nudge -> rc 0" "$?" "0"
 assert_eq "forced nudge -> second paste" "$(wc -l <"$PASTE_LOG" | tr -d ' ')" "2"
+
+# #70: an ACKED but unanswered request still needs the worker. await acks
+# on delivery, so open=0 ack=1 is a worker that went idle before
+# answering; the nudge must wake it and name the missing `answer` step.
+AKTASK=worker-acked-70
+"$CHAN" ask "$AKTASK" q --message "acked, never answered" >/dev/null
+"$CHAN" await "$AKTASK" --once >/dev/null
+assert_eq "#70 setup: acked, unanswered" "$("$CHAN" status "$AKTASK")" "open=0 ack=1 answered=0 total=1 done=0"
+mk_panestate idle
+: > "$PASTE_LOG"
+out=$("$CHAN" nudge "$AKTASK" 2>&1); rc=$?
+assert_eq "#70 nudge acked-unanswered -> rc 0" "$rc" "0"
+assert_eq "#70 nudge acked-unanswered -> one paste" "$(wc -l <"$PASTE_LOG" | tr -d ' ')" "1"
+assert_contains "#70 paste names the answer step" "$(cat "$PASTE_LOG")" "skeptic-channel.sh answer $AKTASK"
+assert_contains "#70 paste names the await re-entry" "$(cat "$PASTE_LOG")" "skeptic-channel.sh await $AKTASK"
+assert_contains "#70 nudge reports 1 pending" "$out" "1 pending skeptic request(s)"
+assert_contains "#70 paste says the request is acked but unanswered" "$(cat "$PASTE_LOG")" "but have not answered them"
+# Once answered, nothing is left to nudge about.
+"$CHAN" answer "$AKTASK" 1 --message "done" >/dev/null
+: > "$PASTE_LOG"
+"$CHAN" nudge "$AKTASK" --force >/dev/null 2>&1
+assert_eq "#70 nudge all answered -> rc 0" "$?" "0"
+assert_eq "#70 nudge all answered -> no paste" "$(wc -l <"$PASTE_LOG" | tr -d ' ')" "0"
 
 # Fail-safe: when the window index can't be resolved (no seam, no live
 # tmux window of that name) the guard SKIPS rather than pasting blind.
@@ -627,6 +694,11 @@ echo '=== await heartbeat: touch -c, never CREATES an absent pending marker ==='
 HBTASK="hb-nocreate-$$"
 hb_marker="$NEXUS_STATE_DIR/skeptic/pending/$HBTASK"
 rm -f "$hb_marker"
+# The race shape: the verdict removed the marker after the worker answered,
+# so the channel holds an answered request. Without that content, await
+# refuses before it heartbeats (#80) and this test would prove nothing.
+mkdir -p "$NEXUS_STATE_DIR/skeptic/$HBTASK"
+printf 'answered\n' > "$NEXUS_STATE_DIR/skeptic/$HBTASK/req-001-q.answered.md"
 "$CHAN" await "$HBTASK" --once >/dev/null 2>&1
 assert_nofile "await heartbeat does NOT create an absent pending marker (touch -c)" "$hb_marker"
 # Positive: an EXISTING marker survives the heartbeat — the parked worker
@@ -1115,6 +1187,73 @@ _rp=$("$CHAN" ask "$RTASK" second-q --message "round 2 question")
 assert_contains "ask after reset allocates req-002, not req-001" "$_rp" "req-002-second-q.open.md"
 assert_eq "req-001 names exactly one request in the channel" \
     "$(find "$_rdir" -name 'req-001-*' | wc -l | tr -d ' ')" "1"
+
+# ============================================================
+echo '=== issue 39: answer carries backslashes byte-for-byte ==='
+# ============================================================
+# `answer` once passed the body through `awk -v`, which applies escape
+# processing: `\d` lost its backslash, `\t` became a TAB, `\n` a newline.
+BTASK=backslash-probe
+"$CHAN" init "$BTASK" >/dev/null
+"$CHAN" ask "$BTASK" regex-q --message "which regex?" >/dev/null
+_bbody="$WORK/backslash-body.txt"
+printf '%s\n' 'regex: \d+\.\w  path: C:\tmp\new  latex: \alpha  shell: printf "a\\b"' > "$_bbody"
+_bp=$("$CHAN" answer "$BTASK" 1 --file "$_bbody" 2>"$WORK/backslash-err.txt")
+assert_eq "answer with backslashes exits 0" "$?" "0"
+assert_eq "answered file ends with the body, byte-for-byte" \
+    "$(tail -n 1 "$_bp")" "$(cat "$_bbody")"
+assert_eq "answer emits no awk escape warnings" "$(cat "$WORK/backslash-err.txt")" ""
+_bp=$("$CHAN" ask "$BTASK" msg-q --message "again?" >/dev/null; \
+      "$CHAN" answer "$BTASK" 2 --message 'a\tb\\c')
+assert_eq "--message body keeps backslashes too" "$(tail -n 1 "$_bp")" 'a\tb\\c'
+
+# ============================================================
+echo '=== issue 22: two resets in the same second keep both rounds ==='
+# ============================================================
+# `reset` names the archive dir with one-second resolution. A `date` shim
+# pins that stamp, so the two resets below always collide on it.
+STASK=same-second-reset
+_shim="$WORK/date-shim"; mkdir -p "$_shim"
+_real_date=$(command -v date)
+cat > "$_shim/date" <<SHIM
+#!/usr/bin/env bash
+[[ "\${1:-}" == "+%Y-%m-%dT%H%M%S" ]] && { echo 2026-01-01T000000; exit 0; }
+exec "$_real_date" "\$@"
+SHIM
+chmod +x "$_shim/date"
+"$CHAN" init "$STASK" >/dev/null
+_sdir="$NEXUS_STATE_DIR/skeptic/$STASK"
+echo DONE-FROM-ROUND-A > "$_sdir/DONE"
+PATH="$_shim:$PATH" "$CHAN" reset "$STASK" >/dev/null
+echo DONE-FROM-ROUND-B > "$_sdir/DONE"
+PATH="$_shim:$PATH" "$CHAN" reset "$STASK" >/dev/null
+assert_eq "two same-second resets make two archive dirs" \
+    "$(ls -d "$_sdir"/.stale-archive-2026-01-01T000000* 2>/dev/null | wc -l | tr -d ' ')" "2"
+assert_eq "both rounds' DONE survive the archive" \
+    "$(cat "$_sdir"/.stale-archive-*/DONE 2>/dev/null | sort | tr '\n' ' ')" \
+    "DONE-FROM-ROUND-A DONE-FROM-ROUND-B "
+
+# ============================================================
+echo '=== issue 108: a missing body flag fails fast, never reads stdin ==='
+# ============================================================
+# An agent's stdin is never a terminal. A bare `answer` once took that as
+# "a body is piped" and blocked on `cat` forever. A FIFO held open
+# read-write gives a stdin that never reaches EOF, as in the hang.
+NTASK=no-body-probe
+"$CHAN" init "$NTASK" >/dev/null
+"$CHAN" ask "$NTASK" q --message "question" >/dev/null
+_fifo="$WORK/never-eof.fifo"; mkfifo "$_fifo"
+exec 7<>"$_fifo"
+_nout=$(timeout 10 "$CHAN" answer "$NTASK" 1 <&7 2>&1); _nrc=$?
+exec 7>&-
+assert_eq "answer with no body flag exits 1, not a timeout (124)" "$_nrc" "1"
+assert_contains "answer with no body flag prints the usage error" "$_nout" "no body:"
+_nout=$(timeout 10 "$CHAN" ask "$NTASK" q2 </dev/null 2>&1); _nrc=$?
+assert_eq "ask with no body flag exits 1" "$_nrc" "1"
+assert_contains "ask with no body flag prints the usage error" "$_nout" "no body:"
+# The explicit `-` still reads a piped body.
+_np=$(printf 'piped answer\n' | "$CHAN" answer "$NTASK" 1 -)
+assert_eq "answer - still reads a piped body" "$(tail -n 1 "$_np")" "piped answer"
 
 # ============================================================
 echo
