@@ -101,7 +101,8 @@
 #   poll    <task-id> [--state open|ack|answered|all]   list requests
 #   await   <task-id> [--timeout S] [--interval S] [--once]   WORKER → block
 #                                             for *.open.md, ack, exit 0;
-#                                             DONE → exit 10; timeout → exit 4
+#                                             DONE → exit 10; timeout → exit 4;
+#                                             no marker + empty channel → exit 2
 #   answer  <task-id> <req> [--file f|--message t|-]    worker → reply+rename
 #   await-answer <task-id> <req> [--timeout S] [--interval S]  skeptic → block
 #                                             until *.answered.md
@@ -125,7 +126,9 @@
 # Exit codes:
 #   0   ok / await acked an open request (worker should answer it next)
 #   1   usage / bad argument
-#   2   channel dir or request file not found
+#   2   channel dir or request file not found; status on a missing
+#       channel; await with no pending marker AND no request or DONE in
+#       the channel (no skeptic is pending, so nothing can ever arrive)
 #   3   tmux / paste failure (nudge)
 #   4   await / await-answer timed out (no request / no answer in time)
 #   5   nudge skipped (worker busy / typing / unresolvable; or rate-limited)
@@ -496,9 +499,26 @@ cmd_await() {
     [[ "$timeout"  =~ ^[0-9]+$ ]] || die "--timeout must be an integer"
     [[ "$interval" =~ ^[0-9]+$ && "$interval" -gt 0 ]] || die "--interval must be a positive integer"
     local dir; dir=$(_channel_dir "$task")
-    mkdir -p "$dir" 2>/dev/null || true
     local sentinel; sentinel=$(_done_sentinel "$task")
     local marker;   marker=$(_pending_marker "$task")
+    # Refuse a wait that nothing can end (issue #80). With no pending
+    # marker, no skeptic is reviewing this task; with no request and no
+    # DONE in the channel, none has been. Nothing will ever write here, and
+    # the heartbeat only TOUCHES a marker, so the watcher's parked rules
+    # never see the park. Each 900s timeout said "re-enter await", so the
+    # loop never ended and every health signal read normal.
+    if [[ ! -e "$marker" ]]; then
+        local f content=0
+        for f in "$dir"/req-*.md "$sentinel"; do
+            [[ -e "$f" ]] && { content=1; break; }
+        done
+        if (( content == 0 )); then
+            printf 'skeptic-channel: await refused: no skeptic is pending for task %s (no pending marker at %s, no request or DONE in %s). Nothing can arrive; do not re-enter await.\n' \
+                "$task" "$marker" "$dir" >&2
+            exit 2
+        fi
+    fi
+    mkdir -p "$dir" 2>/dev/null || true
     local waited=0 f acked stale_warned=0
     while :; do
         # Terminal: the skeptic closed the channel FOR THIS ROUND.

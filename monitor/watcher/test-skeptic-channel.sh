@@ -122,10 +122,35 @@ DTASK=worker-delta
 "$CHAN" await "$DTASK" --once >/dev/null
 assert_eq "re-await acks the new request" "$("$CHAN" status "$DTASK")" "open=0 ack=1 answered=0 total=1 done=0"
 # await with NO request and NO DONE times out (exit 4) so the worker re-enters.
+# The pending marker is what the require gate writes before the worker
+# parks; without it the await is refused (#80, below).
 ETASK=worker-empty
 "$CHAN" init "$ETASK" >/dev/null
+mkdir -p "$NEXUS_STATE_DIR/skeptic/pending"; printf '1' > "$NEXUS_STATE_DIR/skeptic/pending/$ETASK"
 "$CHAN" await "$ETASK" --timeout 1 --interval 1 >/dev/null 2>&1
 assert_eq "await with nothing pending -> exit 4 (re-enter)" "$?" "4"
+rm -f "$NEXUS_STATE_DIR/skeptic/pending/$ETASK"
+
+# #80: await with NO pending marker and NO request or DONE can never end.
+# Nothing will write to the channel, and the heartbeat only touches a
+# marker, so the park is invisible to the watcher. Refuse it (exit 2),
+# and do not create the channel dir (status would then read all zeros).
+SATASK=self-await-80
+out=$("$CHAN" await "$SATASK" --timeout 1 --interval 1 2>&1); rc=$?
+assert_eq "#80 await, no marker, no channel -> rc 2 (refused)" "$rc" "2"
+assert_contains "#80 refusal says no skeptic is pending" "$out" "no skeptic is pending"
+assert_nofile "#80 refused await does not create the channel dir" "$NEXUS_STATE_DIR/skeptic/$SATASK"
+# Same for an existing but empty channel (init'd, nothing ever asked).
+out=$("$CHAN" await "$ETASK" --once 2>&1); rc=$?
+assert_eq "#80 await, no marker, empty channel -> rc 2 (refused)" "$rc" "2"
+# Content still makes the await legitimate without a marker: an open
+# request is delivered, and a DONE is terminal.
+"$CHAN" ask "$SATASK" q --message "a real request" >/dev/null
+"$CHAN" await "$SATASK" --once >/dev/null 2>&1
+assert_eq "#80 await, no marker, open request -> rc 0 (acked)" "$?" "0"
+"$CHAN" close "$SATASK" >/dev/null
+"$CHAN" await "$SATASK" --once >/dev/null 2>&1
+assert_eq "#80 await, no marker, DONE -> rc 10" "$?" "10"
 
 # poll on a never-initialised task is silent + rc 0 (no channel yet).
 empty=$("$CHAN" poll task-never-seen); rc=$?
@@ -668,6 +693,11 @@ echo '=== await heartbeat: touch -c, never CREATES an absent pending marker ==='
 HBTASK="hb-nocreate-$$"
 hb_marker="$NEXUS_STATE_DIR/skeptic/pending/$HBTASK"
 rm -f "$hb_marker"
+# The race shape: the verdict removed the marker after the worker answered,
+# so the channel holds an answered request. Without that content, await
+# refuses before it heartbeats (#80) and this test would prove nothing.
+mkdir -p "$NEXUS_STATE_DIR/skeptic/$HBTASK"
+printf 'answered\n' > "$NEXUS_STATE_DIR/skeptic/$HBTASK/req-001-q.answered.md"
 "$CHAN" await "$HBTASK" --once >/dev/null 2>&1
 assert_nofile "await heartbeat does NOT create an absent pending marker (touch -c)" "$hb_marker"
 # Positive: an EXISTING marker survives the heartbeat — the parked worker
