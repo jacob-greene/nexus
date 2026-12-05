@@ -1117,6 +1117,25 @@ assert_eq "req-001 names exactly one request in the channel" \
     "$(find "$_rdir" -name 'req-001-*' | wc -l | tr -d ' ')" "1"
 
 # ============================================================
+echo '=== issue 39: answer carries backslashes byte-for-byte ==='
+# ============================================================
+# `answer` once passed the body through `awk -v`, which applies escape
+# processing: `\d` lost its backslash, `\t` became a TAB, `\n` a newline.
+BTASK=backslash-probe
+"$CHAN" init "$BTASK" >/dev/null
+"$CHAN" ask "$BTASK" regex-q --message "which regex?" >/dev/null
+_bbody="$WORK/backslash-body.txt"
+printf '%s\n' 'regex: \d+\.\w  path: C:\tmp\new  latex: \alpha  shell: printf "a\\b"' > "$_bbody"
+_bp=$("$CHAN" answer "$BTASK" 1 --file "$_bbody" 2>"$WORK/backslash-err.txt")
+assert_eq "answer with backslashes exits 0" "$?" "0"
+assert_eq "answered file ends with the body, byte-for-byte" \
+    "$(tail -n 1 "$_bp")" "$(cat "$_bbody")"
+assert_eq "answer emits no awk escape warnings" "$(cat "$WORK/backslash-err.txt")" ""
+_bp=$("$CHAN" ask "$BTASK" msg-q --message "again?" >/dev/null; \
+      "$CHAN" answer "$BTASK" 2 --message 'a\tb\\c')
+assert_eq "--message body keeps backslashes too" "$(tail -n 1 "$_bp")" 'a\tb\\c'
+
+# ============================================================
 echo
 if (( FAIL == 0 )); then
     printf 'ALL TESTS PASSED (%d assertions)\n' "$PASS"
