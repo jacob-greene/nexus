@@ -811,10 +811,18 @@ cmd_nudge() {
     [[ "$min_interval" =~ ^[0-9]+$ ]] || die "--min-interval must be an integer"
 
     local st; st=$(cmd_status "$task") || exit $?   # no channel → 2, not "nothing to do"
-    local open; open=$(sed -n 's/^open=\([0-9]*\) .*/\1/p' <<<"$st")
+    local open ack
+    open=$(sed -n 's/^open=\([0-9]*\) .*/\1/p' <<<"$st")
+    ack=$(sed -n 's/.* ack=\([0-9]*\) .*/\1/p' <<<"$st")
     [[ "$open" =~ ^[0-9]+$ ]] || open=0
-    if (( open == 0 )); then
-        warn "nudge: no open requests for task $task — nothing to nudge about"
+    [[ "$ack"  =~ ^[0-9]+$ ]] || ack=0
+    # Gate on UNANSWERED (open + ack), not open alone. `await` acks on
+    # delivery, so a worker that acked and then went idle without
+    # answering left open=0 — and the nudge reported "nothing to nudge"
+    # while the skeptic waited indefinitely (issue #70).
+    local pending=$((open + ack))
+    if (( pending == 0 )); then
+        warn "nudge: no unanswered requests for task $task — nothing to nudge about"
         exit 0
     fi
 
@@ -862,7 +870,7 @@ cmd_nudge() {
                 ;;
             busy|working-*)
                 # The worker is doing agent work — almost always the
-                # protocol itself (this path only runs with open>0 pending
+                # protocol itself (this path only runs with unanswered
                 # requests). We DEFER delivery (the worker re-enters await
                 # on its own turn), but STAMP machine-input first (bug A;
                 # live incident 2026-06-18). Under load the worker's pane
@@ -882,12 +890,25 @@ cmd_nudge() {
 
     local dir; dir=$(_channel_dir "$task")
     local msg
-    msg=$(printf '%s' \
-"SKEPTIC CHECK: you have ${open} pending skeptic request(s) awaiting your response. \
+    if (( open > 0 )); then
+        msg=$(printf '%s' \
+"SKEPTIC CHECK: you have ${pending} pending skeptic request(s) awaiting your response \
+(${open} open, ${ack} acked but unanswered). \
 Re-enter the await loop with \`monitor/skeptic-channel.sh await ${task}\` — it acks each \
 \`*.open.md\` in ${dir} (rename to \`*.ack.md\`) and exits so you can answer with \
 \`monitor/skeptic-channel.sh answer ${task} <req> --file <reply>\` (rename to \
 \`*.answered.md\`). Then re-enter await until it exits 10 (the skeptic closed the channel).")
+    else
+        # Every request is already acked: await has nothing left to ack, so
+        # name the step that is missing (answer) AND the re-entry that gets
+        # dropped after it (await).
+        msg=$(printf '%s' \
+"SKEPTIC CHECK: you acked ${ack} skeptic request(s) but have not answered them. \
+Read each \`*.ack.md\` in ${dir} and answer it with \
+\`monitor/skeptic-channel.sh answer ${task} <req> --file <reply>\` (rename to \
+\`*.answered.md\`). Then re-enter \`monitor/skeptic-channel.sh await ${task}\` \
+until it exits 10 (the skeptic closed the channel).")
+    fi
 
     # SKEPTIC_PASTE_BIN is a test seam (hermetic suite injects a stub).
     local paste_bin="${SKEPTIC_PASTE_BIN:-$_script_dir/paste-followup.sh}"
@@ -896,7 +917,7 @@ Re-enter the await loop with \`monitor/skeptic-channel.sh await ${task}\` — it
     # counts ledger rows whose src is exactly `paste-followup`; relabelling
     # this paste would quietly exempt every skeptic nudge from that check.
     paste_out=$("$paste_bin" "$window" --message "$msg" \
-            --note "skeptic-nudge: $open pending request(s) for task $task" 2>&1)
+            --note "skeptic-nudge: $pending pending request(s) for task $task" 2>&1)
     paste_rc=$?
     if (( paste_rc != 0 )); then
         # Relay paste-followup's own verdict verbatim. It distinguishes a
@@ -913,8 +934,9 @@ Re-enter the await loop with \`monitor/skeptic-channel.sh await ${task}\` — it
         --event skeptic-nudge \
         --extra "window=$window" \
         --extra "task=$task" \
-        --extra "open=$open" >/dev/null 2>&1 || true
-    printf 'nudged %s: %d pending skeptic request(s) for task %s\n' "$window" "$open" "$task"
+        --extra "open=$open" \
+        --extra "ack=$ack" >/dev/null 2>&1 || true
+    printf 'nudged %s: %d pending skeptic request(s) for task %s\n' "$window" "$pending" "$task"
 }
 
 main() {

@@ -287,6 +287,28 @@ assert_eq "rate-limited nudge -> still one paste" "$(wc -l <"$PASTE_LOG" | tr -d
 assert_eq "forced nudge -> rc 0" "$?" "0"
 assert_eq "forced nudge -> second paste" "$(wc -l <"$PASTE_LOG" | tr -d ' ')" "2"
 
+# #70: an ACKED but unanswered request still needs the worker. await acks
+# on delivery, so open=0 ack=1 is a worker that went idle before
+# answering; the nudge must wake it and name the missing `answer` step.
+AKTASK=worker-acked-70
+"$CHAN" ask "$AKTASK" q --message "acked, never answered" >/dev/null
+"$CHAN" await "$AKTASK" --once >/dev/null
+assert_eq "#70 setup: acked, unanswered" "$("$CHAN" status "$AKTASK")" "open=0 ack=1 answered=0 total=1 done=0"
+mk_panestate idle
+: > "$PASTE_LOG"
+out=$("$CHAN" nudge "$AKTASK" 2>&1); rc=$?
+assert_eq "#70 nudge acked-unanswered -> rc 0" "$rc" "0"
+assert_eq "#70 nudge acked-unanswered -> one paste" "$(wc -l <"$PASTE_LOG" | tr -d ' ')" "1"
+assert_contains "#70 paste names the answer step" "$(cat "$PASTE_LOG")" "skeptic-channel.sh answer $AKTASK"
+assert_contains "#70 paste names the await re-entry" "$(cat "$PASTE_LOG")" "skeptic-channel.sh await $AKTASK"
+assert_contains "#70 nudge reports 1 pending" "$out" "1 pending skeptic request(s)"
+# Once answered, nothing is left to nudge about.
+"$CHAN" answer "$AKTASK" 1 --message "done" >/dev/null
+: > "$PASTE_LOG"
+"$CHAN" nudge "$AKTASK" --force >/dev/null 2>&1
+assert_eq "#70 nudge all answered -> rc 0" "$?" "0"
+assert_eq "#70 nudge all answered -> no paste" "$(wc -l <"$PASTE_LOG" | tr -d ' ')" "0"
+
 # Fail-safe: when the window index can't be resolved (no seam, no live
 # tmux window of that name) the guard SKIPS rather than pasting blind.
 unset SKEPTIC_WINDOW_INDEX
