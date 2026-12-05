@@ -125,6 +125,23 @@ NEXUS_STATE_DIR="$STATE" MONITOR_INTERVAL=60 "$MON/watcher-supervise-tick.sh"; t
 assert_eq "tick exits 0 while watcher alive" "$trc" "0"
 assert_file_exists "tick touched the supervisor heartbeat" "$STATE/watcher-supervisor-heartbeat"
 
+echo '=== B1: tick records its loop-shell owner pid (jacob-greene/nexus#104) ==='
+# The arming forms run the tick from a loop shell; the tick records
+# $PPID (that shell) so svc.sh can tell a live loop from a stale file.
+rm -f "$STATE/watcher-supervisor-heartbeat"
+NEXUS_STATE_DIR="$STATE" MONITOR_INTERVAL=60 \
+    bash -c "while true; do '$MON/watcher-supervise-tick.sh' >/dev/null 2>&1; sleep 30; done" &
+SUP_LOOP=$!
+for _i in $(seq 1 50); do [[ -s "$STATE/watcher-supervisor-heartbeat" ]] && break; sleep 0.2; done
+assert_eq "heartbeat pid= names the loop shell" \
+    "$(awk -F= '$1=="pid"{print $2}' "$STATE/watcher-supervisor-heartbeat")" "$SUP_LOOP"
+assert_eq "owner state live while the loop runs" \
+    "$(source "$WD/_lib.sh"; _supervisor_owner_state "$STATE/watcher-supervisor-heartbeat")" "live $SUP_LOOP"
+pkill -P "$SUP_LOOP" sleep 2>/dev/null || true   # the loop's own sleep child
+th_kill_own_child "$SUP_LOOP"; wait "$SUP_LOOP" 2>/dev/null
+assert_eq "owner state dead once the loop is killed (file still fresh)" \
+    "$(source "$WD/_lib.sh"; _supervisor_owner_state "$STATE/watcher-supervisor-heartbeat")" "dead $SUP_LOOP"
+
 echo '=== D: arm-reminder emit — fresh hb suppresses, stale/absent nags ==='
 ( NEXUS_STATE_DIR="$STATE"; source "$WD/_lib.sh"
   # fresh hb (just touched) → armed → empty

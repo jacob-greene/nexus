@@ -547,7 +547,10 @@ supervises correctly but touches nothing — a `kill -0` loop, an
 ad-hoc Monitor — is invisible: `watcher-sup UNARMED` will read as
 true because it IS true. If you supervise by hand, also touch
 `monitor/.state/watcher-supervisor-heartbeat` each pass, or accept
-that the cockpit is right to call you absent.
+that the cockpit is right to call you absent. A bare `touch` reads
+`ARMED?` (no owner pid). Run the real tick from your loop to read
+`ARMED`; the row checks that the recorded pid names
+`watcher-supervise-tick`.
 
 **Singleton semantics.** Watcher counting is by process GROUP
 (argv identity + pgrp — never `ppid==1`: orphaned subshells
@@ -1871,8 +1874,15 @@ SessionStart runs `bootstrap-recover.sh`, which brings the watcher +
 orchestrator back; the orchestrator then re-arms the Monitor (nudged by
 the reminder if it forgets).
 
-The cockpit shows a pinned **`watcher-sup`** core row reading
-**ARMED**/**UNARMED** from the supervisor-heartbeat freshness. An
+The cockpit shows a pinned **`watcher-sup`** core row. Each tick
+records its loop-shell pid in the supervisor heartbeat, and the row
+reads **ARMED** only when the heartbeat is fresh AND that pid is
+alive with a `watcher-supervise-tick` argv. A fresh heartbeat whose
+loop pid is gone reads **UNARMED** and names the dead pid
+(`jacob-greene/nexus#104`). A fresh heartbeat with no pid (a hand
+`touch`, a pre-#104 tick) or with a pid from another host or pid
+namespace reads **ARMED?**: fresh, but the loop is unverified. A
+stale heartbeat reads **UNARMED**. An
 intentional `svc.sh stop watcher` writes a `watcher-stop-requested`
 sentinel that `revive-watcher.sh` honours (it won't fight a deliberate
 stop); `start`/`restart watcher` clear it. Config under

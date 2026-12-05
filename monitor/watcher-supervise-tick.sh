@@ -39,7 +39,7 @@
 # A slow loop under load can no longer trip this tick; a genuinely
 # dead or wedged watcher still does.
 #
-# Idempotent + side-effect-light: the only write is the heartbeat touch.
+# Idempotent + side-effect-light: the only write is the heartbeat (owner pid + ts).
 # Env overrides (tests): NEXUS_STATE_DIR, MONITOR_INTERVAL.
 
 set -uo pipefail
@@ -74,9 +74,20 @@ DEAD_CUTOFF=$(( _watchdog_budget + INTERVAL * 2 ))
 (( DEAD_CUTOFF < INTERVAL * 5 )) && DEAD_CUTOFF=$(( INTERVAL * 5 ))
 
 mkdir -p "$STATE_DIR" 2>/dev/null || true
-# (1) Prove the supervisor is armed: touch the heartbeat the watcher stats.
+# (1) Prove the supervisor is armed: rewrite the heartbeat the watcher stats.
+# Readers that only stat the mtime (the watcher's arm-emit) are unaffected.
+# The body records the OWNER: $PPID is the loop shell in both arming forms
+# (the Monitor `until ! tick` wrapper and a detached `bash -c 'while
+# true; do tick; ...'`), and its argv names this script. svc.sh checks
+# that pid so a fresh file left behind by a dead loop does not read
+# ARMED (jacob-greene/nexus#104). host + pidns let a reader in another
+# sandbox or on another host tell "cannot see it" from "it is gone".
+# Atomic: tmp + mv.
 _hb_written=0
-if { : > "$SUP_HEARTBEAT.tmp"; } 2>/dev/null && mv "$SUP_HEARTBEAT.tmp" "$SUP_HEARTBEAT" 2>/dev/null; then
+if { printf 'pid=%s\nts=%s\nhost=%s\npidns=%s\n' "$PPID" "$(date +%s)" \
+        "$(hostname 2>/dev/null)" "$(readlink /proc/self/ns/pid 2>/dev/null)" \
+        > "$SUP_HEARTBEAT.tmp"; } 2>/dev/null \
+    && mv "$SUP_HEARTBEAT.tmp" "$SUP_HEARTBEAT" 2>/dev/null; then
     _hb_written=1
 elif touch "$SUP_HEARTBEAT" 2>/dev/null; then
     _hb_written=1

@@ -58,6 +58,10 @@
 #      healthy `UP`: STATUS degrades to `DEGRADED`, SUPERVISOR reads
 #      `orphan`, and a legend explains it + names the reconcile action. A
 #      DOWN service with the same dead record keeps the honest `stale`.
+#  18. watcher-sup row — ARMED only when the heartbeat is fresh AND the
+#      recorded loop pid is alive with a supervise-tick argv; a dead or
+#      reused pid reads UNARMED; no pid / foreign pidns reads ARMED?
+#      (jacob-greene/nexus#104).
 #
 # Run: bash monitor/watcher/test-svc.sh
 # Expected: ALL TESTS PASSED, exit 0.
@@ -1023,6 +1027,63 @@ grep -q 'WARNING' "$ROOT/err" \
     && fail "stop-orphan: warned about a genuinely DOWN service" \
     || pass "stop-orphan: a truly down service triggers no orphan warning"
 unset NEXUS_ROOT
+cleanup_case
+
+# --- Case 18: watcher-sup row checks the recorded owner pid (jacob-greene/nexus#104)
+#
+# A fresh supervisor heartbeat alone is not ARMED: the tick records its
+# loop-shell pid, and the row needs that pid alive with a supervise-tick
+# argv. A killed loop leaves a fresh file that must read UNARMED; a fresh
+# file with no pid (pre-#104 tick / hand touch) reads the labelled ARMED?.
+echo
+echo '=== case 18: watcher-sup — fresh heartbeat + dead owner pid is UNARMED ==='
+build_case supowner
+SUPHB="$ROOT/monitor/.state/watcher-supervisor-heartbeat"
+sup_row() { grep -E '^ -  watcher-sup ' "$ROOT/out"; }
+write_suphb() {
+    printf 'pid=%s\nts=%s\nhost=%s\npidns=%s\n' "$1" "$(date +%s)" \
+        "$(hostname 2>/dev/null)" "$(readlink /proc/self/ns/pid 2>/dev/null)" > "$SUPHB"
+}
+mkdir -p "$ROOT/faux/monitor"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$ROOT/faux/monitor/watcher-supervise-tick.sh"
+chmod +x "$ROOT/faux/monitor/watcher-supervise-tick.sh"
+bash -c "while true; do '$ROOT/faux/monitor/watcher-supervise-tick.sh'; sleep 1; done" &
+SUP_LOOP=$!
+write_suphb "$SUP_LOOP"
+run_svc status
+sup_row | grep -qE "ARMED +pid:$SUP_LOOP " \
+    && pass "live loop pid: ARMED, names the pid" \
+    || fail "live loop row: $(sup_row)"
+th_kill_own_child "$SUP_LOOP"; wait "$SUP_LOOP" 2>/dev/null
+touch "$SUPHB"   # still fresh: the defect window
+run_svc status
+sup_row | grep -qE "UNARMED +dead:$SUP_LOOP .*pid $SUP_LOOP is gone" \
+    && pass "fresh heartbeat + dead loop pid: UNARMED, names the dead pid" \
+    || fail "dead loop row: $(sup_row)"
+# pid alive but not a supervise loop (pid reuse): also UNARMED.
+write_suphb "$$"
+run_svc status
+sup_row | grep -qE "UNARMED +dead:$$ " \
+    && pass "pid reused by a non-supervisor process: UNARMED" \
+    || fail "reused pid row: $(sup_row)"
+# Back-compat: fresh file with no pid reads ARMED?, not a silent flip.
+: > "$SUPHB"
+run_svc status
+sup_row | grep -qE 'ARMED\? .*no pid recorded' \
+    && pass "no pid recorded: labelled ARMED? fallback" \
+    || fail "no-pid row: $(sup_row)"
+# Owner in another pid namespace: unverifiable, not UNARMED.
+printf 'pid=1\nhost=%s\npidns=pid:[1]\n' "$(hostname 2>/dev/null)" > "$SUPHB"
+run_svc status
+sup_row | grep -qE 'ARMED\? .*another host or pid namespace' \
+    && pass "foreign pid namespace: labelled ARMED? fallback" \
+    || fail "foreign row: $(sup_row)"
+# Stale file stays UNARMED whatever it records.
+write_suphb "$$"; touch -d '10 minutes ago' "$SUPHB"
+run_svc status
+sup_row | grep -qE 'UNARMED +- +no crash-revival' \
+    && pass "stale heartbeat: UNARMED" \
+    || fail "stale row: $(sup_row)"
 cleanup_case
 
 # --- summary ---------------------------------------------------------------------
