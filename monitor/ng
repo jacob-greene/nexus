@@ -1802,24 +1802,28 @@ _wrapup_skeptic_step() {
         # --skeptic-findings-open.
         if [[ -n "$f_decision" ]]; then
             echo "ng wrap-up: --skeptic-decision does not apply with --skeptic-role, got '$f_decision'" >&2
-            echo "  state the findings that still need adjudication with --skeptic-findings-open N" >&2
+            echo "  state the findings that need adjudication by another skeptic with --skeptic-findings-open N" >&2
             return 1
         fi
         # Both counts are REQUIRED (jacob-greene/nexus#20, #42). A missing
         # count used to default to 0 in silence, and 0 terminates the chain.
         #   --skeptic-findings N       findings this pass raised (the record)
-        #   --skeptic-findings-open N  findings still OUTSTANDING: disputed
-        #                              by the worker or unanswered. A finding
-        #                              fixed, or accepted for a fix-pass, is
-        #                              not open. This count drives the gate.
+        #   --skeptic-findings-open N  findings that need adjudication by
+        #                              another skeptic: disputed by the
+        #                              worker, or the skeptic is unsure of
+        #                              them. A finding left for the worker
+        #                              to fix, that nobody disputes, is not
+        #                              open, even if unanswered. This count
+        #                              drives the gate.
         local findings="$f_findings" findings_open="$f_findings_open"
         if [[ ! "$findings" =~ ^[0-9]+$ ]]; then
             echo "ng wrap-up: --skeptic-role requires --skeptic-findings <count-raised>, got '${findings}'" >&2
             return 1
         fi
         if [[ ! "$findings_open" =~ ^[0-9]+$ ]]; then
-            echo "ng wrap-up: --skeptic-role requires --skeptic-findings-open <count-still-outstanding>, got '${findings_open}'" >&2
-            echo "  open = disputed by the worker or unanswered; fixed or accepted findings are not open" >&2
+            echo "ng wrap-up: --skeptic-role requires --skeptic-findings-open <count-needing-adjudication>, got '${findings_open}'" >&2
+            echo "  open = needs adjudication by another skeptic: disputed by the worker, or the skeptic is unsure" >&2
+            echo "  a finding left for the worker to fix, that nobody disputes, is not open, even if unanswered" >&2
             return 1
         fi
         if (( findings_open > findings )); then
