@@ -1,0 +1,8 @@
+[39m● The footer reads `esc to interrupt` while a turn runs.[0m
+[38;5;246m  ⎿  ✻ Whisking… (esc to interrupt)[0m
+[38;5;246m✻ Brewed for 6s[0m
+
+[38;5;244m─[0m
+[38;5;246m❯ [7m [0m[39m[49m
+[38;5;244m─[0m
+  ${ESC}[38;5;246m⏵⏵ bypass permissions on (shift+tab to cycle)${ESC}[0m
