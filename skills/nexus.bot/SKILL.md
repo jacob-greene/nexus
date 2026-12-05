@@ -104,7 +104,11 @@ What it does, per invocation:
   rule below).
 - **READ + `gh auth …` → pass through untouched.** Reads don't
   notify; `gh auth token` is the user-PAT path `ng fetch-asset`
-  needs.
+  needs. Exception (`jacob-greene/nexus#48`): when the operator has
+  NO `gh` credentials (no `hosts.yml`, no `GITHUB_TOKEN`), a read
+  gets the bot token. Otherwise gh prints a welcome banner instead
+  of data, and a `| grep -c` check reads it as an empty result.
+  `gh auth …` is never tokened.
 - **`GH_TOKEN` already set → pass through unchanged.** The watcher
   and correct callers (incl. `GH_TOKEN=$(./monitor/mint-token.sh)
   gh …`) set it explicitly; the wrapper never double-injects.

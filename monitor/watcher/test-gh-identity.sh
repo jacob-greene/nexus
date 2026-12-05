@@ -169,6 +169,10 @@ esac
 
 # ═══ T4b — shim resolves gh's OWN default when locals-env recorded no dir ══
 #      (scoped, but neither GH_CONFIG_DIR nor XDG_CONFIG_HOME was set upstream)
+#      The operator must be authed there; with no credentials a read gets the
+#      bot token instead (jacob-greene/nexus#48).
+mkdir -p "$TMP/home/.config/gh"
+printf 'github.com:\n    oauth_token: op-pat\n' > "$TMP/home/.config/gh/hosts.yml"
 t4b=$(NEXUS_GH_CONFIG_SCOPED=1 GH_CONFIG_DIR="$TMP/scoped" HOME="$TMP/home" \
       env -u NEXUS_OPERATOR_GH_CONFIG_DIR -u XDG_CONFIG_HOME \
       bash -c '

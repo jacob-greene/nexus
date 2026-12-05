@@ -56,6 +56,11 @@ chmod +x "$MINT_OK"
 
 export NEXUS_ROOT="$WORK/nexus"
 mkdir -p "$NEXUS_ROOT/monitor/.state"
+# Authed operator gh config, so a READ takes the plain passthrough path.
+# A read with NO operator credentials gets the bot (jacob-greene/nexus#48).
+unset NEXUS_GH_CONFIG_SCOPED NEXUS_OPERATOR_GH_CONFIG_DIR GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
+export GH_CONFIG_DIR="$WORK/op-gh"; mkdir -p "$GH_CONFIG_DIR"
+printf 'github.com:\n    oauth_token: op_pat\n' > "$GH_CONFIG_DIR/hosts.yml"
 # The wrapper must locate gh-shim.sh; point NEXUS_ROOT's monitor at the real one.
 ln -s "$_repo_root/monitor/gh-shim.sh" "$NEXUS_ROOT/monitor/gh-shim.sh"
 
@@ -86,6 +91,9 @@ echo "=== READ passes through (no token) ==="
 GHA=(pr view 1)
 r=$( run GH_TOKEN= MINT_TOKEN_BIN="$MINT_OK" )
 case "$r" in *"REALGH token=[]"*) ok "wrapper READ → passthrough (no injected token)" ;; *) bad "wrapper read passthrough" "got: $r" ;; esac
+mkdir -p "$WORK/no-gh"
+r=$( run GH_TOKEN= GH_CONFIG_DIR="$WORK/no-gh" MINT_TOKEN_BIN="$MINT_OK" )
+case "$r" in *"REALGH token=[$BOT_TOKEN]"*) ok "wrapper READ, no operator creds → bot token (#48)" ;; *) bad "wrapper no-creds read" "got: $r" ;; esac
 
 echo "=== preset GH_TOKEN preserved (no double-inject) ==="
 GHA=(pr comment 1 --body x)
