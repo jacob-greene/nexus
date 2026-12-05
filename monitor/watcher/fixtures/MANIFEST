@@ -36,6 +36,7 @@ busy-encode-win5.ansi
 busy-mid-render-no-chevron-synthetic.ansi
 busy-orchestrator-win1.ansi
 busy-queued-message-synthetic.ansi
+busy-resumed-after-overlimit-synthetic.ansi
 idle-empty-post-turn-realmodel.ansi
 idle-empty-synthetic.ansi
 idle-empty-with-dim-chrome-synthetic.ansi

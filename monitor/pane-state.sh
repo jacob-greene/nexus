@@ -1970,7 +1970,21 @@ fi
 #     input row; detected before the input-row search because the
 #     chevron is absent in this state. Now serves as a fallback for
 #     panes that didn't fire the StopFailure hook under our watch.
-if _detect_over_limit "$pane_plain"; then
+#
+#     Live work outranks the notice (jacob-greene/nexus#217). The
+#     scrape window slides, so a resumed agent keeps its old notice in
+#     reach for ~15 more non-blank rows while it paints a live spinner.
+#     An agent cannot be suspended and running at once, so when an
+#     input row exists and `_detect_busy` fires on it, skip the scrape
+#     and let step 3 classify. No input row is the shape where the
+#     notice replaces the box; that path is unchanged. Because the
+#     watcher records an over-limit-state.tsv row only from a
+#     `state=over-limit` verdict, this also stops a busy pane from
+#     re-latching that row.
+ol_input_ln=$(grep -nF "❯${NBSP}" <<<"$pane_plain" | tail -1 | cut -d: -f1)
+if [[ -n "$ol_input_ln" ]] && _detect_busy "$pane_plain" "$ol_input_ln"; then
+    :
+elif _detect_over_limit "$pane_plain"; then
     reset_at=$(_extract_over_limit_reset "$pane_plain") || reset_at=unknown
     [[ -n "$reset_at" ]] || reset_at=unknown
     emit over-limit "reset_at=$reset_at"
