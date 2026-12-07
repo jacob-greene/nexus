@@ -88,6 +88,13 @@
 #     ceiling, or past the row's own stored deadline plus the stale
 #     grace. The predicate deliberately does NOT depend on the wake loop
 #     having run — that dependency is what latched on 2026-09-02.
+#     A row the orchestrator's own action-log writes disprove is
+#     dropped and does not hold (_over_limit_orchestrator_wrote_since,
+#     jacob-greene/nexus#214).
+#
+#   _over_limit_hold_overridden <emit_body_file>
+#     Exit 0 when the paste gate must deliver the body despite a hold:
+#     it carries an operator comment. main.sh never holds such an emit.
 #
 #   _over_limit_hold_expired <first_seen> <reset_epoch> <now>
 #     Shared staleness rule. Exit 0 when the hold must stop suppressing.
@@ -594,6 +601,79 @@ _over_limit_orchestrator_paused() {
     # rotation inside a live hold closes this gate immediately. Same
     # independence argument as the staleness bound above.
     _over_limit_session_rotated "$window" "$role" "$session" && return 1
+    # A row the orchestrator's own action-log writes refute holds
+    # nothing, and is dropped (jacob-greene/nexus#214). Same
+    # independence argument: do not wait for the wake loop.
+    if _over_limit_orchestrator_wrote_since "$window" "$first_seen"; then
+        "$_OVER_LIMIT_LOG_FN" \
+            "over-limit: dropped the _orchestrator row — '${window}' wrote the action log after first_seen=${first_seen}, so it is not suspended"
+        _over_limit_drop "_orchestrator" "$window"
+        return 1
+    fi
+    return 0
+}
+
+# Exit 0 when the action log holds a row WRITTEN FROM tmux window `$1`
+# with a timestamp after epoch `$2`. `ng log-action` stamps the
+# caller's window as `writer-window`. A suspended agent makes no tool
+# calls, so such a row disproves an over-limit row for that window.
+#
+# Measured on 2026-09-22 (jacob-greene/nexus#214). A false
+# `_orchestrator` row held 57 emits across 53 minutes. Inside that
+# hold the orchestrator wrote `ratelimit-resume-ack`, `window-close`
+# and `rotate-session` events. The log disproved the row; nothing read
+# it.
+#
+# Every doubt keeps the hold: no jq, no log, no stamped row, a
+# malformed line, or a `watcher` row (the watcher is not the
+# orchestrator, whatever pane it was launched from). A `paste-followup`
+# into the row's own window is ignored too: the orchestrator never
+# pastes into itself, so that row comes from automation, such as a
+# detached timer started in its pane, which inherits its TMUX_PANE
+# (skeptic finding on jacob-greene/nexus#247). Only the tail of
+# the log is read, so the cost stays flat as the log grows.
+_over_limit_orchestrator_wrote_since() {
+    local window="$1" since="$2" log name ts epoch
+    [[ -n "$window" && "$since" =~ ^[0-9]+$ ]] || return 1
+    command -v jq >/dev/null 2>&1 || return 1
+    log="${ACTION_LOG:-}"
+    if [[ -z "$log" ]]; then
+        log="$(_over_limit_state_dir)/action-log.jsonl" || return 1
+    fi
+    [[ -f "$log" ]] || return 1
+    # The row stores the watcher's target, which may be
+    # `session:window`; ng stamps the bare window name.
+    name="${window##*:}"
+    ts=$(tail -n 2000 "$log" 2>/dev/null \
+        | jq -rR --arg w "$name" '
+            fromjson? | select(type == "object")
+            | select(."writer-window" == $w and .agent != "watcher")
+            | select((.event == "paste-followup"
+                      and ((.window // "") | split(":") | last) == $w) | not)
+            | .ts // empty' 2>/dev/null \
+        | tail -n 1)
+    [[ -n "$ts" ]] || return 1
+    epoch=$(date -d "$ts" +%s 2>/dev/null) || return 1
+    [[ "$epoch" =~ ^[0-9]+$ ]] || return 1
+    (( epoch > since ))
+}
+
+# Exit 0 when the paste gate must deliver `$1` despite an orchestrator
+# hold: the emit body carries an eligible GitHub comment (an operator
+# comment). Called only while the hold is active. Delaying operator
+# input has no upside, and a false hold made it wait 53 minutes on
+# 2026-09-22 (jacob-greene/nexus#214).
+_over_limit_hold_overridden() {
+    local body_file="$1"
+    [[ -f "$body_file" ]] || return 1
+    awk '
+        /^--- eligible github comments ---$/ { sec = 1; next }
+        /^--- /                              { sec = 0 }
+        sec && /id=[0-9]+/                   { found = 1; exit }
+        END { exit !found }
+    ' "$body_file" || return 1
+    "$_OVER_LIMIT_LOG_FN" \
+        "over-limit: hold overridden — emit carries an operator comment"
     return 0
 }
 
