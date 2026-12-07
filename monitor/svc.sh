@@ -644,14 +644,28 @@ render_core_rows() {
     fi
 
     # Watcher-supervisor row (mutual-liveness): ARMED iff the
-    # orchestrator's Monitor has touched the supervisor heartbeat within
-    # the staleness window. UNARMED is a real concern (a watcher crash
-    # then has no turn-independent revival), so colour it red.
-    local sup_age; sup_age=$(_watcher_heartbeat_age "$WATCHER_SUP_HEARTBEAT")
+    # supervisor heartbeat is within the staleness window AND the loop
+    # pid the tick recorded in it is still alive with a supervise-tick
+    # argv (jacob-greene/nexus#104: the file outlives a killed loop for
+    # the whole window). UNARMED is a real concern (a watcher crash
+    # then has no turn-independent revival), so colour it red. A fresh
+    # file with no pid (pre-#104 tick, hand touch) or an owner this
+    # reader cannot see (other host / pid namespace) reads `ARMED?`.
+    local sup_age sup_own sup_pid
+    sup_age=$(_watcher_heartbeat_age "$WATCHER_SUP_HEARTBEAT")
     [[ "$sup_age" =~ ^[0-9]+$ ]] || sup_age=999999
-    if (( sup_age <= WATCHER_SUP_STALE_SECONDS )); then
-        emit_row ' ' '-' 'watcher-sup' "$C_G" 'ARMED' "$C_DIM" 'monitor' \
-            "orchestrator Monitor armed (hb $(fmt_age "$sup_age"))"
+    read -r sup_own sup_pid < <(_supervisor_owner_state "$WATCHER_SUP_HEARTBEAT")
+    if (( sup_age <= WATCHER_SUP_STALE_SECONDS )) && [[ "$sup_own" == live ]]; then
+        emit_row ' ' '-' 'watcher-sup' "$C_G" 'ARMED' "$C_G" "pid:$sup_pid" \
+            "supervisor loop alive (hb $(fmt_age "$sup_age"))"
+    elif (( sup_age <= WATCHER_SUP_STALE_SECONDS )) && [[ "$sup_own" == dead ]]; then
+        emit_row ' ' '-' 'watcher-sup' "$C_R" 'UNARMED' "$C_R" "dead:$sup_pid" \
+            "hb $(fmt_age "$sup_age") but supervisor loop pid $sup_pid is gone — orchestrator must re-arm the supervisor Monitor"
+    elif (( sup_age <= WATCHER_SUP_STALE_SECONDS )); then
+        local sup_why='no pid recorded (pre-#104 tick or hand touch)'
+        [[ "$sup_own" == foreign ]] && sup_why="pid $sup_pid is on another host or pid namespace"
+        emit_row ' ' '-' 'watcher-sup' "$C_Y" 'ARMED?' "$C_DIM" 'monitor' \
+            "hb $(fmt_age "$sup_age"), loop unverified: $sup_why"
     else
         emit_row ' ' '-' 'watcher-sup' "$C_R" 'UNARMED' "$C_DIM" '-' \
             "no crash-revival — orchestrator must arm the supervisor Monitor"

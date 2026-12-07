@@ -258,6 +258,42 @@ _watcher_pid_is_live_watcher() {
     return 1
 }
 
+# _supervisor_owner_state <supervisor_heartbeat_file>
+#
+# Classify the owner pid that watcher-supervise-tick.sh records in the
+# supervisor heartbeat (jacob-greene/nexus#104). Prints `<state> <pid>`:
+#   live <pid>     pid alive AND its argv names watcher-supervise-tick
+#   dead <pid>     pid gone, or reused by an unrelated process
+#   foreign <pid>  written from another host or pid namespace, so this
+#                  reader cannot see the pid (the bwrap --unshare-pid
+#                  peer-sandbox case above); liveness is unverifiable
+#   none -         no pid recorded (a pre-#104 tick or a hand `touch`)
+# Reads the file body only; freshness (mtime) is the caller's check.
+_supervisor_owner_state() {
+    local hb="$1" pid host pidns argv=''
+    pid=$(_watcher_heartbeat_field "$hb" pid)
+    [[ "$pid" =~ ^[0-9]+$ ]] || { echo 'none -'; return 0; }
+    host=$(_watcher_heartbeat_field "$hb" host)
+    pidns=$(_watcher_heartbeat_field "$hb" pidns)
+    if { [[ -n "$host" ]] && [[ "$host" != "$(hostname 2>/dev/null)" ]]; } \
+        || { [[ -n "$pidns" ]] && [[ "$pidns" != "$(readlink /proc/self/ns/pid 2>/dev/null)" ]]; }; then
+        echo "foreign $pid"; return 0
+    fi
+    kill -0 "$pid" 2>/dev/null || { echo "dead $pid"; return 0; }
+    if [[ -r "/proc/$pid/cmdline" ]]; then
+        argv=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)
+    elif command -v ps >/dev/null 2>&1; then
+        argv=$(ps -o args= -p "$pid" 2>/dev/null)
+    else
+        echo "live $pid"; return 0   # no way to inspect argv: kill -0 only
+    fi
+    if [[ "$argv" == *watcher-supervise-tick* ]]; then
+        echo "live $pid"
+    else
+        echo "dead $pid"
+    fi
+}
+
 # _nexus_instance_lock_live <lockfile>
 #
 # Return 0 (and print the holder's metadata block on stdout) if some
