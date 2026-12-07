@@ -101,7 +101,8 @@
 #   poll    <task-id> [--state open|ack|answered|all]   list requests
 #   await   <task-id> [--timeout S] [--interval S] [--once]   WORKER → block
 #                                             for *.open.md, ack, exit 0;
-#                                             DONE → exit 10; timeout → exit 4
+#                                             DONE → exit 10; timeout → exit 4;
+#                                             no marker + empty channel → exit 2
 #   answer  <task-id> <req> [--file f|--message t|-]    worker → reply+rename
 #   await-answer <task-id> <req> [--timeout S] [--interval S]  skeptic → block
 #                                             until *.answered.md
@@ -114,6 +115,7 @@
 #                                             .stale-archive-<ts>/ (no-op rc 0)
 #   list    <task-id>                         human-readable status table
 #   status  <task-id>                         machine: "open=N ack=A answered=M total=T done=0|1"
+#                                             (no channel → exit 2, no counters)
 #   nudge   <worker-window> [--task <id>] [--force] [--min-interval S]
 #   dir     <task-id>                         print the channel dir path
 #   reqfile <task-id> <req>                   resolve a req id/name → path
@@ -124,7 +126,9 @@
 # Exit codes:
 #   0   ok / await acked an open request (worker should answer it next)
 #   1   usage / bad argument
-#   2   channel dir or request file not found
+#   2   channel dir or request file not found; status on a missing
+#       channel; await with no pending marker AND no request or DONE in
+#       the channel (no skeptic is pending, so nothing can ever arrive)
 #   3   tmux / paste failure (nudge)
 #   4   await / await-answer timed out (no request / no answer in time)
 #   5   nudge skipped (worker busy / typing / unresolvable; or rate-limited)
@@ -426,16 +430,23 @@ cmd_poll() {
     done
 }
 
+# A missing channel exits 2 with no counters. The all-zero line is the
+# reading for a fresh, real channel, so printing it for a typo or a
+# `--window` flag bound as the task told the caller "safe to proceed"
+# about a channel that does not exist (issue #21).
 cmd_status() {
     local task="${1:-}"; [[ -n "$task" ]] || die "usage: status <task-id>"
+    [[ "$task" == -* ]] && die "usage: status <task-id> (positional; got flag '$task')"
     local dir; dir=$(_channel_dir "$task")
-    local open=0 ack=0 answered=0 done=0 f
-    if [[ -d "$dir" ]]; then
-        for f in "$dir"/*.open.md;     do [[ -e "$f" ]] && open=$((open+1)); done
-        for f in "$dir"/*.ack.md;      do [[ -e "$f" ]] && ack=$((ack+1)); done
-        for f in "$dir"/*.answered.md; do [[ -e "$f" ]] && answered=$((answered+1)); done
-        [[ -e "$dir/DONE" ]] && done=1
+    if [[ ! -d "$dir" ]]; then
+        printf 'skeptic-channel: no channel for task %q (%s)\n' "$task" "$dir" >&2
+        exit 2
     fi
+    local open=0 ack=0 answered=0 done=0 f
+    for f in "$dir"/*.open.md;     do [[ -e "$f" ]] && open=$((open+1)); done
+    for f in "$dir"/*.ack.md;      do [[ -e "$f" ]] && ack=$((ack+1)); done
+    for f in "$dir"/*.answered.md; do [[ -e "$f" ]] && answered=$((answered+1)); done
+    [[ -e "$dir/DONE" ]] && done=1
     printf 'open=%d ack=%d answered=%d total=%d done=%d\n' \
         "$open" "$ack" "$answered" "$((open+ack+answered))" "$done"
 }
@@ -488,9 +499,26 @@ cmd_await() {
     [[ "$timeout"  =~ ^[0-9]+$ ]] || die "--timeout must be an integer"
     [[ "$interval" =~ ^[0-9]+$ && "$interval" -gt 0 ]] || die "--interval must be a positive integer"
     local dir; dir=$(_channel_dir "$task")
-    mkdir -p "$dir" 2>/dev/null || true
     local sentinel; sentinel=$(_done_sentinel "$task")
     local marker;   marker=$(_pending_marker "$task")
+    # Refuse a wait that nothing can end (issue #80). With no pending
+    # marker, no skeptic is reviewing this task; with no request and no
+    # DONE in the channel, none has been. Nothing will ever write here, and
+    # the heartbeat only TOUCHES a marker, so the watcher's parked rules
+    # never see the park. Each 900s timeout said "re-enter await", so the
+    # loop never ended and every health signal read normal.
+    if [[ ! -e "$marker" ]]; then
+        local f content=0
+        for f in "$dir"/req-*.md "$sentinel"; do
+            [[ -e "$f" ]] && { content=1; break; }
+        done
+        if (( content == 0 )); then
+            printf 'skeptic-channel: await refused: no skeptic is pending for task %s (no pending marker at %s, no request or DONE in %s). Nothing can arrive; do not re-enter await.\n' \
+                "$task" "$marker" "$dir" >&2
+            exit 2
+        fi
+    fi
+    mkdir -p "$dir" 2>/dev/null || true
     local waited=0 f acked stale_warned=0
     while :; do
         # Terminal: the skeptic closed the channel FOR THIS ROUND.
@@ -802,11 +830,19 @@ cmd_nudge() {
     done
     [[ "$min_interval" =~ ^[0-9]+$ ]] || die "--min-interval must be an integer"
 
-    local st; st=$(cmd_status "$task")
-    local open; open=$(sed -n 's/^open=\([0-9]*\) .*/\1/p' <<<"$st")
+    local st; st=$(cmd_status "$task") || exit $?   # no channel → 2, not "nothing to do"
+    local open ack
+    open=$(sed -n 's/^open=\([0-9]*\) .*/\1/p' <<<"$st")
+    ack=$(sed -n 's/.* ack=\([0-9]*\) .*/\1/p' <<<"$st")
     [[ "$open" =~ ^[0-9]+$ ]] || open=0
-    if (( open == 0 )); then
-        warn "nudge: no open requests for task $task — nothing to nudge about"
+    [[ "$ack"  =~ ^[0-9]+$ ]] || ack=0
+    # Gate on UNANSWERED (open + ack), not open alone. `await` acks on
+    # delivery, so a worker that acked and then went idle without
+    # answering left open=0 — and the nudge reported "nothing to nudge"
+    # while the skeptic waited indefinitely (issue #70).
+    local pending=$((open + ack))
+    if (( pending == 0 )); then
+        warn "nudge: no unanswered requests for task $task — nothing to nudge about"
         exit 0
     fi
 
@@ -854,7 +890,7 @@ cmd_nudge() {
                 ;;
             busy|working-*)
                 # The worker is doing agent work — almost always the
-                # protocol itself (this path only runs with open>0 pending
+                # protocol itself (this path only runs with unanswered
                 # requests). We DEFER delivery (the worker re-enters await
                 # on its own turn), but STAMP machine-input first (bug A;
                 # live incident 2026-06-18). Under load the worker's pane
@@ -874,12 +910,25 @@ cmd_nudge() {
 
     local dir; dir=$(_channel_dir "$task")
     local msg
-    msg=$(printf '%s' \
-"SKEPTIC CHECK: you have ${open} pending skeptic request(s) awaiting your response. \
+    if (( open > 0 )); then
+        msg=$(printf '%s' \
+"SKEPTIC CHECK: you have ${pending} pending skeptic request(s) awaiting your response \
+(${open} open, ${ack} acked but unanswered). \
 Re-enter the await loop with \`monitor/skeptic-channel.sh await ${task}\` — it acks each \
 \`*.open.md\` in ${dir} (rename to \`*.ack.md\`) and exits so you can answer with \
 \`monitor/skeptic-channel.sh answer ${task} <req> --file <reply>\` (rename to \
 \`*.answered.md\`). Then re-enter await until it exits 10 (the skeptic closed the channel).")
+    else
+        # Every request is already acked: await has nothing left to ack, so
+        # name the step that is missing (answer) AND the re-entry that gets
+        # dropped after it (await).
+        msg=$(printf '%s' \
+"SKEPTIC CHECK: you acked ${ack} skeptic request(s) but have not answered them. \
+Read each \`*.ack.md\` in ${dir} and answer it with \
+\`monitor/skeptic-channel.sh answer ${task} <req> --file <reply>\` (rename to \
+\`*.answered.md\`). Then re-enter \`monitor/skeptic-channel.sh await ${task}\` \
+until it exits 10 (the skeptic closed the channel).")
+    fi
 
     # SKEPTIC_PASTE_BIN is a test seam (hermetic suite injects a stub).
     local paste_bin="${SKEPTIC_PASTE_BIN:-$_script_dir/paste-followup.sh}"
@@ -888,7 +937,7 @@ Re-enter the await loop with \`monitor/skeptic-channel.sh await ${task}\` — it
     # counts ledger rows whose src is exactly `paste-followup`; relabelling
     # this paste would quietly exempt every skeptic nudge from that check.
     paste_out=$("$paste_bin" "$window" --message "$msg" \
-            --note "skeptic-nudge: $open pending request(s) for task $task" 2>&1)
+            --note "skeptic-nudge: $pending pending request(s) for task $task" 2>&1)
     paste_rc=$?
     if (( paste_rc != 0 )); then
         # Relay paste-followup's own verdict verbatim. It distinguishes a
@@ -905,8 +954,9 @@ Re-enter the await loop with \`monitor/skeptic-channel.sh await ${task}\` — it
         --event skeptic-nudge \
         --extra "window=$window" \
         --extra "task=$task" \
-        --extra "open=$open" >/dev/null 2>&1 || true
-    printf 'nudged %s: %d pending skeptic request(s) for task %s\n' "$window" "$open" "$task"
+        --extra "open=$open" \
+        --extra "ack=$ack" >/dev/null 2>&1 || true
+    printf 'nudged %s: %d pending skeptic request(s) for task %s\n' "$window" "$pending" "$task"
 }
 
 main() {
