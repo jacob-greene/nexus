@@ -271,7 +271,7 @@ When you are the skeptic, wrap up with:
 ng wrap-up <issue> <report> --repo ... \
   --skeptic-role --skeptic-target <reviewed-window> \
   --skeptic-verdict <credible|check|suspect|refuted> \
-  --skeptic-depth N --skeptic-findings N
+  --skeptic-depth N --skeptic-findings N --skeptic-findings-open N
 ```
 
 This logs a `skeptic-verdict` event, clears the reviewed worker's

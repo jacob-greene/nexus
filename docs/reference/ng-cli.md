@@ -602,7 +602,8 @@ ng wrap-up <issue> <report-path>
           [--skeptic-waive <reason>]
           [--skeptic-role] [--skeptic-verdict credible|check|suspect|refuted]
           [--skeptic-target <window>] [--skeptic-depth <n>]
-          [--skeptic-findings <n>] [--skeptic-orig <window>]
+          [--skeptic-findings <n>] [--skeptic-findings-open <n>]
+          [--skeptic-orig <window>]
           [--skeptic-new-round]
 ```
 
@@ -625,14 +626,16 @@ ng wrap-up <issue> <report-path>
      requirement is mandatory; only an operator may release it);
    - `--skeptic-waive` is attempted from inside a worker context
      (`NEXUS_WORKER_WINDOW` set) — the waive is an operator override only;
-   - `--skeptic-role` is passed without a valid `--skeptic-verdict`.
+   - `--skeptic-role` is passed without a valid `--skeptic-verdict`,
+     without `--skeptic-findings` or `--skeptic-findings-open`, with an
+     open count above the raised count, or with `--skeptic-decision`.
 
    On `require` (or an auto-mode `--skeptic-decision require`), the gate
    sets a skeptic-pending marker and prints the await-loop guidance; the
    window then cannot retire until a skeptic returns a verdict
    (`retire-preflight.sh` enforces the marker). `--skeptic-role` marks a
    skeptic's *own* wrap-up: it logs the `--skeptic-verdict` and applies
-   bounded recursion (`--skeptic-depth` / `--skeptic-findings`, chain
+   bounded recursion (`--skeptic-depth` / `--skeptic-findings-open`, chain
    root via `--skeptic-orig`). `--skeptic-waive` is the operator override
    that releases a required skeptic.
 

@@ -518,13 +518,13 @@ echo '=== wrap-up role path: verdict + bounded recursion ==='
 mkdir -p "$PEND"; echo 1 > "$PEND/orig-task"
 
 # clean verdict (credible, 0 findings) at depth 1 -> terminates, clears marker.
-out=$(_wrapup_skeptic_step 50 sk-w1 your-org/your-nexus 1 "" "" "" credible orig-task 1 0); rc=$?
+out=$(_wrapup_skeptic_step 50 sk-w1 your-org/your-nexus 1 "" "" "" credible orig-task 1 0 "" "" 0 "" "" 0); rc=$?
 assert_eq "role credible -> rc 0" "$rc" "0"
 assert_contains "role credible -> TERMINATES" "$out" "TERMINATES"
 assert_nofile "role verdict clears reviewed marker" "$PEND/orig-task"
 
 # suspect verdict at depth 1 -> second pass recommended at depth 2.
-out=$(_wrapup_skeptic_step 50 sk-w2 your-org/your-nexus 1 "" "" "" suspect orig-task 1 0); rc=$?
+out=$(_wrapup_skeptic_step 50 sk-w2 your-org/your-nexus 1 "" "" "" suspect orig-task 1 0 "" "" 0 "" "" 0); rc=$?
 assert_eq "role suspect depth1 -> rc 0" "$rc" "0"
 assert_contains "role suspect -> SECOND-PASS" "$out" "SECOND-PASS SKEPTIC RECOMMENDED"
 assert_contains "role suspect -> next depth 2" "$out" "--skeptic-depth 2"
@@ -532,7 +532,7 @@ assert_contains "role suspect -> next depth 2" "$out" "--skeptic-depth 2"
 # suspect verdict AT the cap -> escalate, no further spawn. Pin the cap
 # explicitly (cap=2 via env) so the at-cap behaviour is asserted
 # generically, independent of the default value.
-out=$(MONITOR_SKEPTIC_MAX_DEPTH=2 _wrapup_skeptic_step 50 sk-w3 your-org/your-nexus 1 "" "" "" suspect orig-task 2 3); rc=$?
+out=$(MONITOR_SKEPTIC_MAX_DEPTH=2 _wrapup_skeptic_step 50 sk-w3 your-org/your-nexus 1 "" "" "" suspect orig-task 2 3 "" "" 0 "" "" 3); rc=$?
 assert_eq "role suspect at cap (cap=2) -> rc 0" "$rc" "0"
 assert_contains "role suspect at cap -> ESCALATE" "$out" "MAX SKEPTIC DEPTH REACHED"
 
@@ -540,28 +540,98 @@ assert_contains "role suspect at cap -> ESCALATE" "$out" "MAX SKEPTIC DEPTH REAC
 # recommends a second pass at depth 3 (NOT escalate). Revert max_depth to
 # 2 and this goes red — depth 2 would hit the cap and escalate. Config
 # does not define the key, so the code default is authoritative here.
-out=$(_wrapup_skeptic_step 50 sk-w3b your-org/your-nexus 1 "" "" "" suspect orig-task 2 0); rc=$?
+out=$(_wrapup_skeptic_step 50 sk-w3b your-org/your-nexus 1 "" "" "" suspect orig-task 2 0 "" "" 0 "" "" 0); rc=$?
 assert_contains "default cap 3: suspect depth2 -> SECOND-PASS (not escalate)" "$out" "SECOND-PASS SKEPTIC RECOMMENDED"
 assert_contains "default cap 3: suspect depth2 -> next depth 3" "$out" "--skeptic-depth 3"
 # And AT the new default cap (depth 3) the chain terminates by escalating
 # — the termination guarantee holds generically at the configured max.
-out=$(_wrapup_skeptic_step 50 sk-w3c your-org/your-nexus 1 "" "" "" suspect orig-task 3 0); rc=$?
+out=$(_wrapup_skeptic_step 50 sk-w3c your-org/your-nexus 1 "" "" "" suspect orig-task 3 0 "" "" 0 "" "" 0); rc=$?
 assert_contains "default cap 3: suspect depth3 (at cap) -> ESCALATE" "$out" "MAX SKEPTIC DEPTH REACHED"
 
-# credible but many findings (>= threshold) -> still a second pass.
-out=$(_wrapup_skeptic_step 50 sk-w4 your-org/your-nexus 1 "" "" "" credible orig-task 0 3); rc=$?
+# credible but many OPEN findings (>= threshold) -> still a second pass.
+out=$(_wrapup_skeptic_step 50 sk-w4 your-org/your-nexus 1 "" "" "" credible orig-task 0 3 "" "" 0 "" "" 3); rc=$?
 assert_contains "role credible w/ findings -> SECOND-PASS" "$out" "SECOND-PASS SKEPTIC RECOMMENDED"
 
 # --- F4: a 0-threshold is floored to 1 — a clean 0-findings credible
 #     pass TERMINATES (does not recommend a second pass). Without the
 #     floor, findings(0) >= thresh(0) would be true and recurse.
-out=$(MONITOR_SKEPTIC_FINDINGS_THRESHOLD=0 _wrapup_skeptic_step 50 sk-w6 your-org/your-nexus 1 "" "" "" credible orig-task 1 0); rc=$?
+out=$(MONITOR_SKEPTIC_FINDINGS_THRESHOLD=0 _wrapup_skeptic_step 50 sk-w6 your-org/your-nexus 1 "" "" "" credible orig-task 1 0 "" "" 0 "" "" 0); rc=$?
 assert_eq "F4 thresh=0 clean pass -> rc 0" "$rc" "0"
 assert_contains "F4 thresh=0 clean pass -> TERMINATES (floored)" "$out" "TERMINATES"
 
 # role without verdict -> rc 1.
-_wrapup_skeptic_step 50 sk-w5 your-org/your-nexus 1 "" "" "" "" orig-task 1 0 >/dev/null 2>&1
+_wrapup_skeptic_step 50 sk-w5 your-org/your-nexus 1 "" "" "" "" orig-task 1 0 "" "" 0 "" "" 0 >/dev/null 2>&1
 assert_eq "role without verdict -> rc 1" "$?" "1"
+
+# ============================================================
+echo '=== jacob-greene/nexus#20 #42 #119: gate keys on OPEN findings, both counts required ==='
+# ============================================================
+# Called WITHOUT a subshell so the _SK_SPAWN_* globals are readable. A
+# source window is set, so an armed second pass would set _SK_SPAWN_REQ=1.
+ALOG="$NEXUS_STATE_DIR/action-log.jsonl"
+sk_call() { # out-file err-file args...
+    local o="$1" e="$2"; shift 2
+    _wrapup_skeptic_step "$@" >"$o" 2>"$e"
+}
+O="$WORK/sk.out"; E="$WORK/sk.err"
+# Args 12..17: orig contradicted new_round head pr findings_open.
+
+# #20 direction 1: a check verdict with NO --skeptic-findings used to
+# default to 0 and TERMINATE in silence. Now it is refused.
+sk_call "$O" "$E" 80 sk-g1 o/r 1 "" "" "" check orig-g 1 "" "" "" 0 abcdef1 "" 0; rc=$?
+assert_eq       "#20 findings omitted -> rc 1"            "$rc" "1"
+assert_contains "#20 findings omitted -> names the flag"  "$(cat "$E")" "requires --skeptic-findings <count-raised>"
+assert_not_contains "#20 findings omitted -> no TERMINATES" "$(cat "$O")" "TERMINATES"
+assert_eq       "#20 findings omitted -> no request armed" "$_SK_SPAWN_REQ" "0"
+
+# The open count is required too: no default is safe in either direction.
+sk_call "$O" "$E" 80 sk-g1 o/r 1 "" "" "" check orig-g 1 3 "" "" 0 abcdef1 ""; rc=$?
+assert_eq       "open omitted -> rc 1"                    "$rc" "1"
+assert_contains "open omitted -> names the flag"          "$(cat "$E")" "requires --skeptic-findings-open"
+sk_call "$O" "$E" 80 sk-g1 o/r 1 "" "" "" check orig-g 1 3 "" "" 0 abcdef1 "" x; rc=$?
+assert_eq       "open non-numeric -> rc 1"                "$rc" "1"
+sk_call "$O" "$E" 80 sk-g1 o/r 1 "" "" "" check orig-g 1 3 "" "" 0 abcdef1 "" 4; rc=$?
+assert_eq       "open > raised -> rc 1"                   "$rc" "1"
+assert_contains "open > raised -> says so"                "$(cat "$E")" "exceeds --skeptic-findings (3)"
+
+# #20 direction 2: six findings, all accepted for a worker fix-pass, none
+# open. Nothing for a depth-2 skeptic to arbitrate -> terminate.
+: > "$ALOG"
+sk_call "$O" "$E" 80 sk-g2 o/r 1 "" "" "" check orig-g 1 6 "" "" 0 abcdef1 "" 0; rc=$?
+assert_eq       "#20 check 6 raised / 0 open -> rc 0"      "$rc" "0"
+assert_contains "#20 check 6 raised / 0 open -> TERMINATES" "$(cat "$O")" "TERMINATES"
+assert_not_contains "#20 check 6/0 -> no SECOND-PASS"      "$(cat "$O")" "SECOND-PASS"
+assert_eq       "#20 check 6/0 -> no request armed"        "$_SK_SPAWN_REQ" "0"
+ev=$(grep '"event":"skeptic-verdict"' "$ALOG" | tail -1)
+assert_contains "verdict event keeps the raised count"     "$ev" '"findings":"6"'
+assert_contains "verdict event records the open count"     "$ev" '"findings-open":"0"'
+
+# #42: credible, one finding raised and fixed in-pass -> no recursion.
+sk_call "$O" "$E" 80 sk-g3 o/r 1 "" "" "" credible orig-g 1 1 "" "" 0 abcdef1 "" 0; rc=$?
+assert_eq       "#42 credible 1 raised / 0 open -> rc 0"   "$rc" "0"
+assert_contains "#42 credible 1/0 -> TERMINATES"           "$(cat "$O")" "TERMINATES"
+assert_eq       "#42 credible 1/0 -> no request armed"     "$_SK_SPAWN_REQ" "0"
+
+# The other direction: a REAL dispute still files a second pass.
+sk_call "$O" "$E" 80 sk-g4 o/r 1 "" "" "" check orig-g 1 3 "" "" 0 abcdef1 "" 2; rc=$?
+assert_eq       "dispute check 3 raised / 2 open -> rc 0"  "$rc" "0"
+assert_contains "dispute 3/2 -> SECOND-PASS"               "$(cat "$O")" "SECOND-PASS SKEPTIC RECOMMENDED"
+assert_contains "dispute 3/2 -> states the open count"     "$(cat "$O")" "open=2"
+assert_eq       "dispute 3/2 -> request armed"             "$_SK_SPAWN_REQ" "1"
+assert_eq       "dispute 3/2 -> request at depth 2"        "$_SK_SPAWN_DEPTH" "2"
+assert_eq       "dispute 3/2 -> flagged deliberate"        "$_SK_SPAWN_DELIBERATE" "1"
+# A suspect/refuted verdict still recurses with nothing open.
+sk_call "$O" "$E" 80 sk-g5 o/r 1 "" "" "" refuted orig-g 1 0 "" "" 0 abcdef1 "" 0; rc=$?
+assert_eq       "refuted 0/0 -> request armed"             "$_SK_SPAWN_REQ" "1"
+
+# #119: --skeptic-decision is a producer-path flag. On the role path any
+# value, valid elsewhere or not, is refused instead of silently ignored.
+for _dec in deny require ThIs-Is-NoT-VaLiD; do
+    sk_call "$O" "$E" 80 sk-g6 o/r 1 "$_dec" "" "" check orig-g 1 4 "" "" 0 abcdef1 "" 2; rc=$?
+    assert_eq       "#119 role + decision '$_dec' -> rc 1"        "$rc" "1"
+    assert_contains "#119 role + decision '$_dec' -> says why"    "$(cat "$E")" "does not apply with --skeptic-role"
+    assert_eq       "#119 role + decision '$_dec' -> no request"  "$_SK_SPAWN_REQ" "0"
+done
 
 # ============================================================
 echo '=== Change 2: recursive skeptic sees the WHOLE chain + breaks ties ==='
@@ -577,7 +647,7 @@ echo '=== Change 2: recursive skeptic sees the WHOLE chain + breaks ties ==='
 # here (that speculative re-assertion was the marker LEAK: a declined
 # recommendation stranded the markers and wedged retire-preflight forever).
 mkdir -p "$PEND"; echo 1 > "$PEND/sk-w1"; echo 1 > "$PEND/orig-task"
-out=$(_wrapup_skeptic_step 50 sk-w2 your-org/your-nexus 1 "" "" "" suspect sk-w1 2 0 orig-task); rc=$?
+out=$(_wrapup_skeptic_step 50 sk-w2 your-org/your-nexus 1 "" "" "" suspect sk-w1 2 0 orig-task "" 0 "" "" 0); rc=$?
 assert_eq        "recursive suspect depth2 -> rc 0"                 "$rc" "0"
 assert_contains  "recursive -> SECOND-PASS at depth 3"             "$out" "--skeptic-depth 3"
 assert_contains  "recursive -> spawn cmd threads --skeptic-orig"   "$out" "--skeptic-orig orig-task"
@@ -598,7 +668,7 @@ assert_nofile    "recursive -> reviewed prior skeptic released"    "$PEND/sk-w1"
 # recommendation alone leaves nothing parked; spawn-worker.sh re-stamps the
 # block iff the orchestrator actually spawns the next skeptic).
 mkdir -p "$PEND"; echo 1 > "$PEND/orig-task2"
-out=$(_wrapup_skeptic_step 50 sk-first your-org/your-nexus 1 "" "" "" suspect orig-task2 1 0); rc=$?
+out=$(_wrapup_skeptic_step 50 sk-first your-org/your-nexus 1 "" "" "" suspect orig-task2 1 0 "" "" 0 "" "" 0); rc=$?
 assert_eq        "first-skeptic suspect -> rc 0"                   "$rc" "0"
 assert_contains  "first-skeptic -> SECOND-PASS at depth 2"         "$out" "--skeptic-depth 2"
 assert_contains  "first-skeptic -> threads original as --skeptic-orig" "$out" "--skeptic-orig orig-task2"
@@ -608,14 +678,14 @@ assert_nofile    "first-skeptic -> self marker cleared on verdict (no leak)" "$P
 # Chain TERMINATION (clean verdict) releases BOTH the reviewed window and
 # the original worker.
 mkdir -p "$PEND"; echo 1 > "$PEND/sk-w1b"; echo 1 > "$PEND/orig-taskb"
-out=$(_wrapup_skeptic_step 50 sk-w2b your-org/your-nexus 1 "" "" "" credible sk-w1b 2 0 orig-taskb); rc=$?
+out=$(_wrapup_skeptic_step 50 sk-w2b your-org/your-nexus 1 "" "" "" credible sk-w1b 2 0 orig-taskb "" 0 "" "" 0); rc=$?
 assert_contains  "termination -> TERMINATES"                       "$out" "TERMINATES"
 assert_nofile    "termination -> reviewed released"                "$PEND/sk-w1b"
 assert_nofile    "termination -> ORIGINAL worker released"         "$PEND/orig-taskb"
 
 # Escalation AT the cap also releases the original worker (chain over).
 mkdir -p "$PEND"; echo 1 > "$PEND/orig-taskc"
-out=$(MONITOR_SKEPTIC_MAX_DEPTH=2 _wrapup_skeptic_step 50 sk-w2c your-org/your-nexus 1 "" "" "" suspect sk-w1c 2 3 orig-taskc); rc=$?
+out=$(MONITOR_SKEPTIC_MAX_DEPTH=2 _wrapup_skeptic_step 50 sk-w2c your-org/your-nexus 1 "" "" "" suspect sk-w1c 2 3 orig-taskc "" 0 "" "" 3); rc=$?
 assert_contains  "escalate-at-cap -> MAX DEPTH"                    "$out" "MAX SKEPTIC DEPTH REACHED"
 assert_nofile    "escalate-at-cap -> ORIGINAL worker released"     "$PEND/orig-taskc"
 
@@ -650,7 +720,7 @@ echo 0 > "$PEND/leak-target"            # spawn re-stamp (idempotent here)
 # (b) the skeptic returns a `check` verdict with findings=2 (substantive →
 #     a second pass is RECOMMENDED) at depth 0. Verdict path must clear BOTH
 #     the reviewed target AND the skeptic's own marker — no leak, no rm.
-out=$(_wrapup_skeptic_step 70 leak-target-skeptic your-org/your-nexus 1 "" "" "" check leak-target 0 2); rc=$?
+out=$(_wrapup_skeptic_step 70 leak-target-skeptic your-org/your-nexus 1 "" "" "" check leak-target 0 2 "" "" 0 "" "" 2); rc=$?
 assert_eq     "(b) check verdict -> rc 0"                          "$rc" "0"
 assert_contains "(b) check w/ findings -> SECOND-PASS recommended" "$out" "SECOND-PASS SKEPTIC RECOMMENDED"
 assert_nofile "(b) check verdict clears the TARGET marker (no rm)" "$PEND/leak-target"
@@ -887,7 +957,7 @@ assert_eq "channel carries the round's traffic" "$g_before" "open=1 ack=0 answer
 
 # The skeptic returns a verdict — clears the worker's marker (existing
 # behaviour) and logs skeptic-verdict, which is what the guard reads.
-_wrapup_skeptic_step 900 "$GSK" your-org/your-nexus 1 "" "" "" credible "$GTASK" 1 0 "$GTASK" >/dev/null 2>&1
+_wrapup_skeptic_step 900 "$GSK" your-org/your-nexus 1 "" "" "" credible "$GTASK" 1 0 "$GTASK" "" 0 "" "" 0 >/dev/null 2>&1
 assert_nofile "verdict -> worker's marker cleared" "$PEND/$GTASK"
 
 # THE RE-WRAP-UP. Not in a command substitution: cmd_wrap_up calls the
@@ -934,7 +1004,7 @@ DSK=rewrap-guard-off-skeptic
 mk_prov "$DTASK" require 0 false ""
 mk_prov "$DSK"   require 1 true "$DTASK" "$DTASK"
 _wrapup_skeptic_step 901 "$DTASK" your-org/your-nexus 0 "" "" "" "" "" "" "" >/dev/null 2>&1
-_wrapup_skeptic_step 901 "$DSK" your-org/your-nexus 1 "" "" "" credible "$DTASK" 1 0 "$DTASK" >/dev/null 2>&1
+_wrapup_skeptic_step 901 "$DSK" your-org/your-nexus 1 "" "" "" credible "$DTASK" 1 0 "$DTASK" "" 0 "" "" 0 >/dev/null 2>&1
 MONITOR_SKEPTIC_REWRAP_GUARD=0 \
     _wrapup_skeptic_step 901 "$DTASK" your-org/your-nexus 0 "" "" "" "" "" "" "" \
     > "$WORK/guardoff.out" 2>&1
@@ -956,7 +1026,7 @@ NSK=rewrap-guard-deny-skeptic
 mk_prov "$NTASK" auto 0 false ""
 mk_prov "$NSK"   require 1 true "$NTASK" "$NTASK"
 _wrapup_skeptic_step 903 "$NTASK" your-org/your-nexus 0 require "infra" "" "" "" "" "" >/dev/null 2>&1
-_wrapup_skeptic_step 903 "$NSK" your-org/your-nexus 1 "" "" "" credible "$NTASK" 1 0 "$NTASK" >/dev/null 2>&1
+_wrapup_skeptic_step 903 "$NSK" your-org/your-nexus 1 "" "" "" credible "$NTASK" 1 0 "$NTASK" "" 0 "" "" 0 >/dev/null 2>&1
 out=$(_wrapup_skeptic_step 903 "$NTASK" your-org/your-nexus 0 deny "trivial follow-up" "" "" "" "" "" 2>&1)
 assert_contains "deny after a verdict -> still takes the deny path" "$out" "SKEPTIC: NOT WARRANTED"
 assert_nofile "deny after a verdict -> no marker" "$PEND/$NTASK"
@@ -996,7 +1066,7 @@ mk_prov "$RSK"   require 1 true "$RTASK" "$RTASK"
 # Task A: born, wraps up require, skeptic returns a verdict. Round closed.
 spawn_ev "$RTASK"
 _wrapup_skeptic_step 910 "$RTASK" your-org/your-nexus 0 "" "" "" "" "" "" "" >/dev/null 2>&1
-_wrapup_skeptic_step 910 "$RSK" your-org/your-nexus 1 "" "" "" credible "$RTASK" 1 0 "$RTASK" >/dev/null 2>&1
+_wrapup_skeptic_step 910 "$RSK" your-org/your-nexus 1 "" "" "" credible "$RTASK" 1 0 "$RTASK" "" 0 "" "" 0 >/dev/null 2>&1
 assert_nofile "task A: verdict cleared the marker (round closed)" "$PEND/$RTASK"
 
 # Sanity: with only task A's history, the newest lifecycle event IS the
@@ -1029,7 +1099,7 @@ mk_prov "$ATASK2" auto 0 false ""
 mk_prov "$ASK2"   require 1 true "$ATASK2" "$ATASK2"
 spawn_ev "$ATASK2"
 _wrapup_skeptic_step 912 "$ATASK2" your-org/your-nexus 0 require "infra" "" "" "" "" "" >/dev/null 2>&1
-_wrapup_skeptic_step 912 "$ASK2" your-org/your-nexus 1 "" "" "" check "$ATASK2" 1 0 "$ATASK2" >/dev/null 2>&1
+_wrapup_skeptic_step 912 "$ASK2" your-org/your-nexus 1 "" "" "" check "$ATASK2" 1 0 "$ATASK2" "" 0 "" "" 0 >/dev/null 2>&1
 rm -rf "$NEXUS_STATE_DIR/skeptic/$ATASK2"
 spawn_ev "$ATASK2"
 _wrapup_skeptic_step 913 "$ATASK2" your-org/your-nexus 0 require "new task, touched infra" "" "" "" "" "" \
@@ -1049,7 +1119,7 @@ mk_prov "$CTASK" require 0 false ""
 mk_prov "$CSK"   require 1 true "$CTASK" "$CTASK"
 spawn_ev "$CTASK"
 _wrapup_skeptic_step 914 "$CTASK" your-org/your-nexus 0 "" "" "" "" "" "" "" >/dev/null 2>&1
-_wrapup_skeptic_step 914 "$CSK" your-org/your-nexus 1 "" "" "" credible "$CTASK" 1 0 "$CTASK" >/dev/null 2>&1
+_wrapup_skeptic_step 914 "$CSK" your-org/your-nexus 1 "" "" "" credible "$CTASK" 1 0 "$CTASK" "" 0 "" "" 0 >/dev/null 2>&1
 c_armed=0
 for c_day in 1 2 3; do
     rm -rf "$NEXUS_STATE_DIR/skeptic/$CTASK" "$PEND/$CTASK"
@@ -1068,7 +1138,7 @@ mk_prov "$STASK" require 0 false ""
 mk_prov "$SSK"   require 1 true "$STASK" "$STASK"
 spawn_ev "$STASK"
 _wrapup_skeptic_step 920 "$STASK" your-org/your-nexus 0 "" "" "" "" "" "" "" >/dev/null 2>&1
-_wrapup_skeptic_step 920 "$SSK" your-org/your-nexus 1 "" "" "" credible "$STASK" 1 0 "$STASK" >/dev/null 2>&1
+_wrapup_skeptic_step 920 "$SSK" your-org/your-nexus 1 "" "" "" credible "$STASK" 1 0 "$STASK" "" 0 "" "" 0 >/dev/null 2>&1
 _wrapup_skeptic_step 920 "$STASK" your-org/your-nexus 0 "" "" "" "" "" "" "" \
     > "$WORK/samelife.out" 2>&1
 assert_contains "same life: re-wrap-up still guarded (#68 fix intact)" \
@@ -1086,7 +1156,7 @@ mk_prov "$UTASK" require 0 false ""
 mk_prov "$USK"   require 1 true "$UTASK" "$UTASK"
 spawn_ev "$UTASK"
 _wrapup_skeptic_step 921 "$UTASK" your-org/your-nexus 0 "" "" "" "" "" "" "" >/dev/null 2>&1
-_wrapup_skeptic_step 921 "$USK" your-org/your-nexus 1 "" "" "" credible "$UTASK" 1 0 "$UTASK" >/dev/null 2>&1
+_wrapup_skeptic_step 921 "$USK" your-org/your-nexus 1 "" "" "" credible "$UTASK" 1 0 "$UTASK" "" 0 "" "" 0 >/dev/null 2>&1
 spawn_ev "$UTASK" resume
 assert_contains "resume does NOT reset the discriminator" \
     "$(_skeptic_last_round_event "$UTASK")" "skeptic-verdict"
@@ -1122,7 +1192,7 @@ mk_prov "$PTASK" require 0 false ""
 mk_prov "$PTASK-skeptic" require 1 true "$PTASK" "$PTASK"
 spawn_ev "$PTASK"
 _wrapup_skeptic_step 923 "$PTASK" your-org/your-nexus 0 "" "" "" "" "" "" "" >/dev/null 2>&1
-_wrapup_skeptic_step 923 "$PTASK-skeptic" your-org/your-nexus 1 "" "" "" credible "$PTASK" 1 0 "$PTASK" >/dev/null 2>&1
+_wrapup_skeptic_step 923 "$PTASK-skeptic" your-org/your-nexus 1 "" "" "" credible "$PTASK" 1 0 "$PTASK" "" 0 "" "" 0 >/dev/null 2>&1
 # The skeptic's OWN fresh spawn must not clear the reviewed worker's floor.
 spawn_ev "$PTASK-skeptic"
 assert_contains "sibling window's spawn does not reset the target's floor" \
