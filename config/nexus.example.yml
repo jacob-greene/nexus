@@ -1551,10 +1551,14 @@ monitor:
   # is the pending-decisions channel generalized to arbitrary requests,
   # harmonized with the skeptic↔worker rename-is-the-signal convention.
   requests:
-    # MASTER SWITCH — default OFF. While false the requests_poll watcher
-    # task is a strict no-op (no claim, no emit), so a fresh clone ships
-    # inert. Flip on after a soak. Env: MONITOR_REQUESTS_ENABLED.
-    enabled: false
+    # MASTER SWITCH — default ON (matches the code default in
+    # monitor/watcher/_config.sh). The inbox carries `ng wrap-up`'s
+    # `spawn-skeptic` push signal, so OFF is not inert: while false the
+    # requests_poll task is a no-op (no claim, no emit), requests are
+    # still filed but never surface, and the worker parks awaiting a
+    # skeptic nobody was told to spawn. Set false only if you deliberately
+    # drive skeptic spawns by hand. Env: MONITOR_REQUESTS_ENABLED.
+    enabled: true
     # Re-emit cooldown (seconds) for a claimed-but-unacked request —
     # mirrors the pending-decisions cooldown. A claimed request
     # re-surfaces every cooldown until the orchestrator renames it off
