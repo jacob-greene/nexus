@@ -1117,6 +1117,73 @@ assert_eq "req-001 names exactly one request in the channel" \
     "$(find "$_rdir" -name 'req-001-*' | wc -l | tr -d ' ')" "1"
 
 # ============================================================
+echo '=== issue 39: answer carries backslashes byte-for-byte ==='
+# ============================================================
+# `answer` once passed the body through `awk -v`, which applies escape
+# processing: `\d` lost its backslash, `\t` became a TAB, `\n` a newline.
+BTASK=backslash-probe
+"$CHAN" init "$BTASK" >/dev/null
+"$CHAN" ask "$BTASK" regex-q --message "which regex?" >/dev/null
+_bbody="$WORK/backslash-body.txt"
+printf '%s\n' 'regex: \d+\.\w  path: C:\tmp\new  latex: \alpha  shell: printf "a\\b"' > "$_bbody"
+_bp=$("$CHAN" answer "$BTASK" 1 --file "$_bbody" 2>"$WORK/backslash-err.txt")
+assert_eq "answer with backslashes exits 0" "$?" "0"
+assert_eq "answered file ends with the body, byte-for-byte" \
+    "$(tail -n 1 "$_bp")" "$(cat "$_bbody")"
+assert_eq "answer emits no awk escape warnings" "$(cat "$WORK/backslash-err.txt")" ""
+_bp=$("$CHAN" ask "$BTASK" msg-q --message "again?" >/dev/null; \
+      "$CHAN" answer "$BTASK" 2 --message 'a\tb\\c')
+assert_eq "--message body keeps backslashes too" "$(tail -n 1 "$_bp")" 'a\tb\\c'
+
+# ============================================================
+echo '=== issue 22: two resets in the same second keep both rounds ==='
+# ============================================================
+# `reset` names the archive dir with one-second resolution. A `date` shim
+# pins that stamp, so the two resets below always collide on it.
+STASK=same-second-reset
+_shim="$WORK/date-shim"; mkdir -p "$_shim"
+_real_date=$(command -v date)
+cat > "$_shim/date" <<SHIM
+#!/usr/bin/env bash
+[[ "\${1:-}" == "+%Y-%m-%dT%H%M%S" ]] && { echo 2026-01-01T000000; exit 0; }
+exec "$_real_date" "\$@"
+SHIM
+chmod +x "$_shim/date"
+"$CHAN" init "$STASK" >/dev/null
+_sdir="$NEXUS_STATE_DIR/skeptic/$STASK"
+echo DONE-FROM-ROUND-A > "$_sdir/DONE"
+PATH="$_shim:$PATH" "$CHAN" reset "$STASK" >/dev/null
+echo DONE-FROM-ROUND-B > "$_sdir/DONE"
+PATH="$_shim:$PATH" "$CHAN" reset "$STASK" >/dev/null
+assert_eq "two same-second resets make two archive dirs" \
+    "$(ls -d "$_sdir"/.stale-archive-2026-01-01T000000* 2>/dev/null | wc -l | tr -d ' ')" "2"
+assert_eq "both rounds' DONE survive the archive" \
+    "$(cat "$_sdir"/.stale-archive-*/DONE 2>/dev/null | sort | tr '\n' ' ')" \
+    "DONE-FROM-ROUND-A DONE-FROM-ROUND-B "
+
+# ============================================================
+echo '=== issue 108: a missing body flag fails fast, never reads stdin ==='
+# ============================================================
+# An agent's stdin is never a terminal. A bare `answer` once took that as
+# "a body is piped" and blocked on `cat` forever. A FIFO held open
+# read-write gives a stdin that never reaches EOF, as in the hang.
+NTASK=no-body-probe
+"$CHAN" init "$NTASK" >/dev/null
+"$CHAN" ask "$NTASK" q --message "question" >/dev/null
+_fifo="$WORK/never-eof.fifo"; mkfifo "$_fifo"
+exec 7<>"$_fifo"
+_nout=$(timeout 10 "$CHAN" answer "$NTASK" 1 <&7 2>&1); _nrc=$?
+exec 7>&-
+assert_eq "answer with no body flag exits 1, not a timeout (124)" "$_nrc" "1"
+assert_contains "answer with no body flag prints the usage error" "$_nout" "no body:"
+_nout=$(timeout 10 "$CHAN" ask "$NTASK" q2 </dev/null 2>&1); _nrc=$?
+assert_eq "ask with no body flag exits 1" "$_nrc" "1"
+assert_contains "ask with no body flag prints the usage error" "$_nout" "no body:"
+# The explicit `-` still reads a piped body.
+_np=$(printf 'piped answer\n' | "$CHAN" answer "$NTASK" 1 -)
+assert_eq "answer - still reads a piped body" "$(tail -n 1 "$_np")" "piped answer"
+
+# ============================================================
 echo
 if (( FAIL == 0 )); then
     printf 'ALL TESTS PASSED (%d assertions)\n' "$PASS"
