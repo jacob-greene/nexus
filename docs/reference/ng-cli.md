@@ -1011,9 +1011,10 @@ per-section bytes / lines / entry counts and the largest single entry,
 flags any row over budget with `!`, and does not print the body at all.
 The dashboard has previously reached 213 KB; reading that in full is a
 context blowout, and the 120-second "timeout" it produced was the body
-being streamed into a tool result, not a slow API. `--stat` still writes
-the cache, so you can read `monitor/.state/dashboard.md` deliberately if
-you decide you need the text.
+being streamed into a tool result, not a slow API. `--stat` writes the
+live body to `monitor/.state/dashboard.live.md`, so you can read it
+deliberately if you decide you need the text. It never writes
+`monitor/.state/dashboard.md`, so an unpushed edit there is safe.
 
 ```
 dashboard #1: 4550 bytes, 74 lines, 6 sections (budget 12000 bytes)

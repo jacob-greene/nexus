@@ -276,6 +276,10 @@ _resolve_state_dir() {
 }
 STATE_DIR="$(_resolve_state_dir)"
 DASH_CACHE="$STATE_DIR/dashboard.md"
+# Where `get --stat` snapshots the live body. A separate path, never
+# DASH_CACHE: agents edit DASH_CACHE in place, and an inspection verb
+# must not overwrite an unpushed edit (#67).
+DASH_STAT_CACHE="$STATE_DIR/dashboard.live.md"
 # Append-only list of comment- and issue-ids we've eyed from this
 # toolchain. Read by monitor/watcher/main.sh's snapshot_github to
 # suppress comments / issues for the 1-2 cycles between POST
@@ -4436,7 +4440,7 @@ _dashboard_stat_render() {
     done < <(_dashboard_stats_tsv "$file")
     printf '\n  budgets: %s per section, %s entries per section, %s per entry\n' \
         "$DASH_MAX_SECTION_BYTES" "$DASH_MAX_SECTION_ENTRIES" "$DASH_MAX_ENTRY_BYTES"
-    printf '  body NOT printed (the point of --stat); full text cached at %s\n' "$DASH_CACHE"
+    printf '  body NOT printed (the point of --stat); full text cached at %s\n' "$DASH_STAT_CACHE"
 }
 
 # `ng dashboard validate [--body-file <path> | body on stdin]` — check a candidate
@@ -4519,7 +4523,8 @@ cmd_dashboard_validate() {
 # `--stat` prints only the size breakdown, never the body. The failure
 # this guards is an agent pulling a 213 KB dashboard into its context and
 # blowing its window; `--stat` lets it learn the shape first and read the
-# cache file if it still needs the text.
+# live snapshot (DASH_STAT_CACHE) if it still needs the text. `--stat`
+# never writes DASH_CACHE, the working copy an edit lives in (#67).
 cmd_dashboard_get() {
     _help_check "$@"
     local stat_only=0
@@ -4540,7 +4545,8 @@ cmd_dashboard_get() {
     mkdir -p "$STATE_DIR"
 
     if (( stat_only )); then
-        cp "$tmp" "$DASH_CACHE"
+        # Never DASH_CACHE here: it may hold an unpushed edit (#67).
+        cp "$tmp" "$DASH_STAT_CACHE"
         _dashboard_stat_render "$tmp" "$num"
         return 0
     fi

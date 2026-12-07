@@ -107,8 +107,9 @@ ng dashboard get --stat               # size breakdown ONLY — never the body
   the whole body to stdout, which is fine for a healthy dashboard and a
   context blowout for a sick one. `--stat` reports total bytes,
   per-section bytes/lines/entry counts and the largest single entry, and
-  writes the body to `.state/dashboard.md` so you can read it
-  deliberately if you still need it.
+  writes the body to `.state/dashboard.live.md` so you can read it
+  deliberately if you still need it. It never writes
+  `.state/dashboard.md`, so it is safe to run mid-edit.
 
 ## The dashboard is size-bounded — it is a surface, not a log
 
