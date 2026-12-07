@@ -74,6 +74,8 @@
 #            no explicit GET (gh defaults those to POST). Ambiguous → WRITE.
 #   READ + `gh auth …` → PASS THROUGH untouched. Reads don't notify;
 #            `gh auth token` is the user-PAT path `ng fetch-asset` depends on.
+#            Exception: a read with NO operator credentials gets the bot token
+#            (jacob-greene/nexus#48); see branch (4).
 #   GH_TOKEN already set → PASS THROUGH unchanged. The watcher and correct
 #            callers set it explicitly; never double-inject or override.
 #
@@ -133,6 +135,16 @@ _ghs_opcfg() {
     else
         _ghs_realgh "$@"
     fi
+}
+
+# True when the operator identity can authenticate a read: a token env var gh
+# honours, or a non-empty hosts.yml in the config dir a read would use (the
+# restored operator dir, else gh's ambient one). Used only by branch (4).
+_ghs_has_opauth() {
+    [ -n "${GITHUB_TOKEN:-}${GH_ENTERPRISE_TOKEN:-}${GITHUB_ENTERPRISE_TOKEN:-}" ] && return 0
+    _ghs_cd=$(_ghs_opdir)
+    [ -n "$_ghs_cd" ] || _ghs_cd="${GH_CONFIG_DIR:-${XDG_CONFIG_HOME:-${HOME:-}/.config}/gh}"
+    [ -s "$_ghs_cd/hosts.yml" ]
 }
 
 gh() {
@@ -311,7 +323,31 @@ gh() {
     # (4) Reads, `gh auth …`, and everything unrecognised pass through — with
     #     the operator's config dir restored, since locals-env.sh scoped the
     #     ambient one away. Writes never reach here.
+    #
+    #     Exception (jacob-greene/nexus#48): when the operator has NO gh
+    #     credentials at all (a sandbox with no operator gh config), an
+    #     untokened read cannot authenticate. gh prints its "Welcome to GitHub
+    #     CLI!" banner instead of data, and a `| grep -c MARKER` caller scores
+    #     it as a clean empty result. So such a read gets the bot token. If the
+    #     operator HAS credentials, nothing changes. `gh auth …` is never
+    #     tokened (it must report the operator's own auth). A failed mint falls
+    #     back to the plain call, so gh's own auth error still surfaces.
     if [ "$_ghs_write" = 0 ]; then
+        _ghs_first=""
+        for _ghs_a in "$@"; do
+            case "$_ghs_a" in -*) continue ;; esac
+            _ghs_first="$_ghs_a"; break
+        done
+        if [ "$_ghs_first" != "auth" ] && ! _ghs_has_opauth; then
+            _ghs_mint="${MINT_TOKEN_BIN:-}"
+            [ -z "$_ghs_mint" ] && [ -n "$_ghs_root" ] && _ghs_mint="$_ghs_root/monitor/mint-token.sh"
+            _ghs_tok=""
+            [ -n "$_ghs_mint" ] && [ -x "$_ghs_mint" ] && _ghs_tok=$("$_ghs_mint" 2>/dev/null)
+            if [ -n "$_ghs_tok" ]; then
+                GH_TOKEN="$_ghs_tok" _ghs_realgh "$@"; return $?
+            fi
+            printf 'gh-shim: no operator gh credentials and no bot token for READ `gh %s` — this read is unauthenticated.\n' "$*" >&2
+        fi
         _ghs_opcfg "$@"; return $?
     fi
 

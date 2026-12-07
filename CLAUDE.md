@@ -97,7 +97,8 @@ linuxbrew re-prepend), intercepts `gh`: WRITE verbs (`pr/issue`
 create·edit·comment·close·…, `release` upload·…, `api` with a
 `POST/PATCH/PUT/DELETE` method, a `-f/-F`/`--input` body, or `api
 graphql`) auto-inject the bot token via `mint-token.sh`; READS and
-`gh auth …` pass through untouched; an already-set `GH_TOKEN` is
+`gh auth …` pass through untouched (except a read with NO operator
+`gh` credentials, which gets the bot token, `#48`); an already-set `GH_TOKEN` is
 never overridden. Because it is a real executable (not a zsh
 function), it covers every child an agent spawns — bash subshells,
 `python subprocess`, Makefiles — not just zsh-direct calls. So even

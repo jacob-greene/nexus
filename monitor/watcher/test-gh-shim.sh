@@ -61,6 +61,16 @@ export NEXUS_ROOT="$WORK/nexus"
 mkdir -p "$NEXUS_ROOT/monitor/.state"
 export PATH="$FAKEBIN:$PATH"
 
+# An AUTHED operator gh config (non-empty hosts.yml), so reads below take the
+# plain passthrough path. The no-credentials case (jacob-greene/nexus#48) is
+# exercised in its own section with an empty config dir. Unset the live
+# scoping + token vars so the host session cannot leak into these cases.
+unset NEXUS_GH_CONFIG_SCOPED NEXUS_OPERATOR_GH_CONFIG_DIR GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
+OPCFG="$WORK/op-gh"; mkdir -p "$OPCFG"
+printf 'github.com:\n    oauth_token: op_pat\n' > "$OPCFG/hosts.yml"
+NOCFG="$WORK/no-gh"; mkdir -p "$NOCFG"
+export GH_CONFIG_DIR="$OPCFG"
+
 # Run a gh invocation in a clean subshell with the shim sourced. Each case
 # controls its own env (GH_TOKEN, GH_IMPERSONATE*, WATCHER_WINDOW, MINT_*).
 # Echoes: "<rc>|<stdout>".
@@ -150,6 +160,31 @@ case "$r" in *'token=[]'*) ok "gh auth token → passthrough (user-PAT path pres
 r=$( unset GH_TOKEN WATCHER_WINDOW; MINT_TOKEN_BIN="$MINT_OK" run_shim gh api graphql -f query=query_only_read )
 # graphql is intentionally classified WRITE → bot, even for a query. Assert that.
 case "$r" in *"token=[$BOT_TOKEN]"*) ok "api graphql query → bot (conservative graphql rule)" ;; *) bad "api graphql query" "got: $r" ;; esac
+
+echo "=== jacob-greene/nexus#48: a read with NO operator credentials gets the bot ==="
+# Repro shape: sandbox with no operator gh config. Before the fix the read ran
+# untokened, gh printed its welcome banner instead of data, and a
+# `| grep -c MARKER` check scored it as "no markers".
+r=$( unset GH_TOKEN WATCHER_WINDOW; GH_CONFIG_DIR="$NOCFG" MINT_TOKEN_BIN="$MINT_OK" run_shim gh api repos/o/r/issues/1 --jq .body )
+case "$r" in *"token=[$BOT_TOKEN]"*) ok "no operator creds: api GET → bot token" ;; *) bad "no-creds api GET → bot" "got: $r" ;; esac
+r=$( unset GH_TOKEN WATCHER_WINDOW; GH_CONFIG_DIR="$NOCFG" MINT_TOKEN_BIN="$MINT_OK" run_shim gh -R o/r pr view 1 )
+case "$r" in *"token=[$BOT_TOKEN]"*) ok "no operator creds: -R o/r pr view → bot token" ;; *) bad "no-creds pr view → bot" "got: $r" ;; esac
+# Scoped like locals-env.sh: the recorded operator dir decides, not GH_CONFIG_DIR.
+r=$( unset GH_TOKEN WATCHER_WINDOW; NEXUS_GH_CONFIG_SCOPED=1 NEXUS_OPERATOR_GH_CONFIG_DIR="$NOCFG" GH_CONFIG_DIR="$WORK/scoped-empty" MINT_TOKEN_BIN="$MINT_OK" run_shim gh issue view 1 )
+case "$r" in *"token=[$BOT_TOKEN]"*) ok "scoped, operator dir empty: issue view → bot token" ;; *) bad "scoped no-creds → bot" "got: $r" ;; esac
+r=$( unset GH_TOKEN WATCHER_WINDOW; NEXUS_GH_CONFIG_SCOPED=1 NEXUS_OPERATOR_GH_CONFIG_DIR="$OPCFG" GH_CONFIG_DIR="$WORK/scoped-empty" MINT_TOKEN_BIN="$MINT_OK" run_shim gh issue view 1 )
+case "$r" in *'token=[]'*) ok "scoped, operator dir authed: issue view → passthrough (unchanged)" ;; *) bad "scoped authed passthrough" "got: $r" ;; esac
+# A token env var gh honours counts as operator credentials.
+r=$( unset GH_TOKEN WATCHER_WINDOW; GITHUB_TOKEN=op_env GH_CONFIG_DIR="$NOCFG" MINT_TOKEN_BIN="$MINT_OK" run_shim gh pr view 1 )
+case "$r" in *'token=[]'*) ok "GITHUB_TOKEN set: read → passthrough (unchanged)" ;; *) bad "GITHUB_TOKEN passthrough" "got: $r" ;; esac
+# `gh auth …` must never be tokened, even without operator creds.
+r=$( unset GH_TOKEN WATCHER_WINDOW; GH_CONFIG_DIR="$NOCFG" MINT_TOKEN_BIN="$MINT_OK" run_shim gh auth token )
+case "$r" in *'token=[]'*) ok "no operator creds: gh auth token → passthrough (never tokened)" ;; *) bad "no-creds gh auth" "got: $r" ;; esac
+# Failed mint → plain call (gh's own auth error surfaces) + a stderr hint.
+r=$( unset GH_TOKEN WATCHER_WINDOW; GH_CONFIG_DIR="$NOCFG" MINT_TOKEN_BIN="$MINT_FAIL" run_shim gh pr view 1 )
+case "$r" in *'token=[]'*) ok "no creds + failed mint: read → plain call (gh error surfaces)" ;; *) bad "no-creds failed mint" "got: $r" ;; esac
+r=$( unset GH_TOKEN WATCHER_WINDOW; GH_CONFIG_DIR="$NOCFG" MINT_TOKEN_BIN="$MINT_FAIL" run_shim_err gh pr view 1 )
+case "$r" in *'unauthenticated'*) ok "no creds + failed mint: stderr names the cause" ;; *) bad "no-creds mint-fail stderr" "got: $r" ;; esac
 
 echo "=== GH_TOKEN already set → passthrough unchanged (no double-inject) ==="
 r=$( unset WATCHER_WINDOW; GH_TOKEN="preset_explicit" MINT_TOKEN_BIN="$MINT_OK" run_shim gh pr comment 1 --body x )
