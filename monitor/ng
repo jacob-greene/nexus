@@ -2023,7 +2023,9 @@ _wrapup_skeptic_step() {
             printf 'Enter the await loop on YOUR OWN window so its questions reach you, and\n'
             printf 'do NOT close the original worker `%s` channel (leave it parked for the\n' "$orig_eff"
             printf 'next skeptic; only the FINAL skeptic closes it when the chain terminates):\n'
-            printf '    monitor/skeptic-channel.sh await %s\n' "${source_window:-<this-skeptic-window>}"
+            printf '    monitor/skeptic-channel.sh await %s --timeout 3600\n' "${source_window:-<this-skeptic-window>}"
+            printf 'Do not wrap it in an outer `timeout`: --timeout IS the reader'\''s lifetime,\n'
+            printf 'and a longer outer timeout does not extend it. On exit 4, RE-ENTER await.\n'
             printf 'exit 2 means no next skeptic is pending for you yet (none spawned, or the\n'
             printf 'orchestrator declined). Do not loop on it; stop and report that state.\n'
             printf '\nA second pass is the ORCHESTRATOR'\''s call. If it DECLINES (the findings\n'
@@ -2264,7 +2266,10 @@ _wrapup_skeptic_step() {
             printf '\nWhile the skeptic reviews, DO NOT go idle — enter the await loop\n'
             printf 'so its requests reach you (and so the watcher sees you as\n'
             printf 'parked-awaiting-skeptic, not idle):\n'
-            printf '    monitor/skeptic-channel.sh await %s\n' "$source_window"
+            printf '    monitor/skeptic-channel.sh await %s --timeout 3600\n' "$source_window"
+            printf 'Do not wrap it in an outer `timeout`: --timeout IS the reader'\''s lifetime,\n'
+            printf 'and a longer outer timeout does not extend it. Every exit ends the reader;\n'
+            printf 'requests filed after an exit wait unacked until you re-enter.\n'
             printf '  exit 0  → it acked open request(s) (now `.ack.md`): read each,\n'
             printf '            answer with `skeptic-channel.sh answer %s <req> ...`\n' "$source_window"
             printf '            (renames →`.answered.md`), then RE-ENTER await.\n'

@@ -411,7 +411,7 @@ monitor/skeptic-channel.sh ask <task> <slug> --message "Why lr=1e-4 when the spe
 ng skeptic ask <task> <slug> --file question.md          # or pipe via -
 
 # WORKER blocks until a request lands, acks it (→ .ack.md), exits:
-ng skeptic await <task>           # exit 0 acked; exit 10 DONE; exit 4 timeout (re-enter); exit 2 no skeptic pending
+ng skeptic await <task> --timeout 3600   # exit 0 acked; exit 10 DONE; exit 4 timeout (re-enter); exit 2 no skeptic pending
 
 # Worker answers (appends reply, renames .ack.md → .answered.md — the signal):
 ng skeptic answer <task> 1 --message "Confirmed config drift; fixed to 5e-5."
@@ -714,7 +714,10 @@ skeptic's questions reach you and the watcher classifies you
 `parked-awaiting-skeptic` (not idle):
 
 ```bash
-ng skeptic await <your-window>
+ng skeptic await <your-window> --timeout 3600
+#   --timeout IS the reader's lifetime (default 900 s). Do NOT wrap the call
+#   in an outer `timeout N`: at the inner bound await exits 4 and the reader
+#   is gone, however large N is.
 #   exit 0  → it acked open request(s) (now *.ack.md): read each, answer
 #             with `ng skeptic answer <your-window> <req> --file <reply>`
 #             (renames → *.answered.md, the signal), then RE-ENTER await.
