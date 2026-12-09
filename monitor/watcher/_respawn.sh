@@ -565,9 +565,16 @@ _respawn_write_model_pin() {
 # Read the outgoing orchestrator session's transcript for an explicit
 # `/model` choice. Prints one of:
 #   "set\t<model-id>"  — the last `/model` picked a model; <model-id> is
-#                        what the session's last main-thread reply ran on
+#                        what the FIRST main-thread reply after it ran on
 #                        (the transcript records only a display name for
-#                        the command itself, so the reply is the id source)
+#                        the command itself, so the reply is the id source).
+#                        The first reply, not the last: an automatic
+#                        fallback later in the session moves later replies
+#                        to a model the operator never chose. The reply's
+#                        `message.model` drops a bracketed suffix such as
+#                        `[1m]`, so the id is taken from the last model
+#                        attachment at or before that reply when the two
+#                        agree once the suffix is removed.
 #   "clear\t"          — the last `/model` went back to the default
 #   nothing            — no `/model` in the session, no reply after it,
 #                        no transcript, or no jq: leave the pin as it is
@@ -597,11 +604,27 @@ _respawn_capture_session_model() {
         printf 'clear\t\n'
         return 0
     fi
-    local model
-    model=$(tail -n "+$(( ln + 1 ))" "$jsonl" 2>/dev/null \
-        | LC_ALL=C grep -F '"type":"assistant"' \
-        | jq -r 'select(.type == "assistant" and (.isSidechain | not)) | .message.model // empty' 2>/dev/null \
-        | grep -vxF '<synthetic>' | tail -n 1)
+    # The first real main-thread reply after the /model line: line rl, model m.
+    local rl="" m=""
+    while IFS=: read -r n line; do
+        m=$(jq -r 'select(.type == "assistant" and (.isSidechain | not))
+                   | .message.model // empty' <<<"$line" 2>/dev/null) || continue
+        [[ -n "$m" && "$m" != "<synthetic>" ]] && { rl=$(( ln + n )); break; }
+    done < <(tail -n "+$(( ln + 1 ))" "$jsonl" 2>/dev/null \
+                | LC_ALL=C grep -nF '"type":"assistant"' 2>/dev/null)
+    [[ -n "$rl" ]] || return 0
+    # The last main-thread model attachment at or before rl: its id keeps
+    # the suffix. Use it only when it names the same model as the reply.
+    local a=""
+    while IFS=: read -r n line; do
+        a=$(jq -r 'select(.type == "attachment" and (.isSidechain | not)
+                          and .attachment.type == "model")
+                   | .attachment.identity.modelId // empty' <<<"$line" 2>/dev/null) || continue
+        [[ -n "$a" ]] && break
+    done < <(head -n "$rl" "$jsonl" 2>/dev/null \
+                | LC_ALL=C grep -nF '"type":"model"' 2>/dev/null | tac)
+    local model="$m"
+    [[ -n "$a" && "${a%%\[*}" == "$m" ]] && _respawn_valid_model_id "$a" && model="$a"
     _respawn_valid_model_id "$model" || return 0
     printf 'set\t%s\n' "$model"
 }

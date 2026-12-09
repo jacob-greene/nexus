@@ -1463,12 +1463,42 @@ cat >> "$CAP_DIR/$CAP_SID.jsonl" <<'JSONL'
 {"type":"assistant","isSidechain":true,"message":{"model":"claude-haiku-4-5","content":[]}}
 {"type":"assistant","isSidechain":false,"message":{"model":"<synthetic>","content":[]}}
 JSONL
-assert_eq "(n) /model → set to the last main-thread reply's model" "$(_cap)" $'set\tclaude-opus-5'
+assert_eq "(n) /model → set to the first main-thread reply's model" "$(_cap)" $'set\tclaude-opus-5'
 cat >> "$CAP_DIR/$CAP_SID.jsonl" <<'JSONL'
 {"type":"user","isSidechain":false,"message":{"role":"user","content":"<local-command-stdout>Set model to `Default (recommended)`</local-command-stdout>"}}
 {"type":"assistant","isSidechain":false,"message":{"model":"claude-opus-5-5","content":[]}}
 JSONL
 assert_eq "(n) /model back to Default → clear" "$(_cap)" $'clear\t'
+# The reply's message.model drops a bracketed suffix; the model attachment
+# keeps it. A suffixed choice must survive the capture.
+cat > "$CAP_DIR/$CAP_SID.jsonl" <<'JSONL'
+{"type":"attachment","isSidechain":false,"attachment":{"type":"model","identity":{"modelId":"claude-opus-5-5[1m]","marketingName":"Opus 5.5 (1M context)"}}}
+{"type":"user","isSidechain":false,"message":{"role":"user","content":"<local-command-stdout>Set model to `Opus 5.5 (1M context)`</local-command-stdout>"}}
+{"type":"assistant","isSidechain":false,"message":{"model":"claude-opus-5-5","content":[]}}
+JSONL
+assert_eq "(n) suffixed id from the model attachment is kept" "$(_cap)" $'set\tclaude-opus-5-5[1m]'
+# An attachment that names a different model than the reply is not used.
+cat > "$CAP_DIR/$CAP_SID.jsonl" <<'JSONL'
+{"type":"attachment","isSidechain":false,"attachment":{"type":"model","identity":{"modelId":"claude-haiku-4-5[1m]"}}}
+{"type":"user","isSidechain":false,"message":{"role":"user","content":"<local-command-stdout>Set model to `Opus 5.5`</local-command-stdout>"}}
+{"type":"assistant","isSidechain":false,"message":{"model":"claude-opus-5-5","content":[]}}
+JSONL
+assert_eq "(n) mismatched attachment → fall back to the reply's model" "$(_cap)" $'set\tclaude-opus-5-5'
+# A later automatic fallback moves later replies to another model. The
+# capture keeps the model the operator chose: the first reply's.
+cat > "$CAP_DIR/$CAP_SID.jsonl" <<'JSONL'
+{"type":"user","isSidechain":false,"message":{"role":"user","content":"<local-command-stdout>Set model to `Opus 5`</local-command-stdout>"}}
+{"type":"assistant","isSidechain":false,"message":{"model":"claude-opus-5","content":[]}}
+{"type":"attachment","isSidechain":false,"attachment":{"type":"model","identity":{"modelId":"claude-sonnet-5"}}}
+{"type":"assistant","isSidechain":false,"message":{"model":"claude-sonnet-5","content":[]}}
+JSONL
+assert_eq "(n) first reply wins over a later fallback" "$(_cap)" $'set\tclaude-opus-5'
+# A transcript-derived id is validated before it reaches the launcher.
+cat > "$CAP_DIR/$CAP_SID.jsonl" <<'JSONL'
+{"type":"user","isSidechain":false,"message":{"role":"user","content":"<local-command-stdout>Set model to `Opus 5`</local-command-stdout>"}}
+{"type":"assistant","isSidechain":false,"message":{"model":"x\"; touch /tmp/PWN #","content":[]}}
+JSONL
+assert_eq "(n) malformed transcript id → nothing" "$(_cap)" ""
 rm -rf "$CAP_HOME"
 
 # --- Test 16: incident 2026-06-02 — recovery prompt never instructs
