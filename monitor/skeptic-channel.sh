@@ -572,7 +572,12 @@ cmd_await() {
         sleep "$interval"
         waited=$((waited + interval))
     done
-    printf 'skeptic-channel: await timed out after %ds with no open request and no DONE (task %s); re-enter await\n' \
+    # Say plainly that the reader is gone (jacob-greene/nexus#261). An
+    # outer `timeout N` with N above --timeout does not extend this bound,
+    # and the .await-heartbeat and pending-marker mtimes stay fresh for
+    # minutes after this exit, so this line is the only signal the caller
+    # gets.
+    printf 'skeptic-channel: await timed out after %ds with no open request and no DONE (task %s); this reader has EXITED, so requests filed now wait unacked: re-enter await\n' \
         "$timeout" "$task" >&2
     return 4
 }
@@ -914,7 +919,7 @@ cmd_nudge() {
         msg=$(printf '%s' \
 "SKEPTIC CHECK: you have ${pending} pending skeptic request(s) awaiting your response \
 (${open} open, ${ack} acked but unanswered). \
-Re-enter the await loop with \`monitor/skeptic-channel.sh await ${task}\` — it acks each \
+Re-enter the await loop with \`monitor/skeptic-channel.sh await ${task} --timeout 3600\` (no outer \`timeout\` wrapper) — it acks each \
 \`*.open.md\` in ${dir} (rename to \`*.ack.md\`) and exits so you can answer with \
 \`monitor/skeptic-channel.sh answer ${task} <req> --file <reply>\` (rename to \
 \`*.answered.md\`). Then re-enter await until it exits 10 (the skeptic closed the channel).")
@@ -926,7 +931,7 @@ Re-enter the await loop with \`monitor/skeptic-channel.sh await ${task}\` — it
 "SKEPTIC CHECK: you acked ${ack} skeptic request(s) but have not answered them. \
 Read each \`*.ack.md\` in ${dir} and answer it with \
 \`monitor/skeptic-channel.sh answer ${task} <req> --file <reply>\` (rename to \
-\`*.answered.md\`). Then re-enter \`monitor/skeptic-channel.sh await ${task}\` \
+\`*.answered.md\`). Then re-enter \`monitor/skeptic-channel.sh await ${task} --timeout 3600\` \
 until it exits 10 (the skeptic closed the channel).")
     fi
 
