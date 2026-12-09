@@ -824,6 +824,76 @@ else
     fail "situation-report file missing at $REPORT for the non-coordinator-target run"
 fi
 
+# --- Test 10: orchestrator model pin survives a rotation ----------------
+#
+# The operator chose a model with `/model` in the outgoing session. A
+# rotation (--rotation, a cold spawn) must start the successor on that
+# model and remember it in monitor/.state/orchestrator-model. A later
+# `--model default` clears the pin and drops the flag again.
+
+echo '=== model pin: outgoing /model choice survives a rotation; --model default clears it ==='
+MODEL_PIN_FILE="$STATE_DIR/orchestrator-model"
+rm -f "$MODEL_PIN_FILE"
+printf '%s\n' "$PIN_SID" > "$PIN_FILE"
+cp "$PROJ_DIR/$PIN_SID.jsonl" "$WORK/pin-jsonl.bak"
+cat >> "$PROJ_DIR/$PIN_SID.jsonl" <<'JSONL'
+{"type":"user","isSidechain":false,"message":{"role":"user","content":"<local-command-stdout>Set model to `Opus 5` and saved as your default for new sessions</local-command-stdout>"}}
+{"type":"assistant","isSidechain":true,"message":{"model":"claude-haiku-4-5","role":"assistant","content":[]}}
+{"type":"assistant","isSidechain":false,"message":{"model":"claude-opus-5","role":"assistant","content":[]}}
+JSONL
+ROT_REPORT="$FAKE_NEXUS/reports/nexus_2026-05-21_000000_handoff.md"
+printf '# hand-off\n' > "$ROT_REPORT"
+
+_run_model_case() {
+    local errlog="$1"; shift
+    launchers_before=$(ls "$RESPAWN_TMPDIR"/nexus-respawn-launch-* 2>/dev/null || true)
+    NEXUS_ROOT="$FAKE_NEXUS" \
+    STATE_DIR="$STATE_DIR" \
+    FRESH_SPAWN_CLAUDE_WAIT_SECONDS=0 \
+    FRESH_SPAWN_READINESS_BUDGET_SECONDS=2 \
+    FRESH_SPAWN_READINESS_POLL_SECONDS=0 \
+    FRESH_SPAWN_POST_PASTE_VERIFY_SECONDS=1 \
+    PANE_STATE_BIN="$PANE_STATE_STUB" \
+    PATH="$TMUX_STUB_BIN:$PATH" \
+        bash "$SCRIPT" --target orchestrator "$@" 2>"$errlog"
+    model_rc=$?
+    launchers_after=$(ls "$RESPAWN_TMPDIR"/nexus-respawn-launch-* 2>/dev/null || true)
+    new_launcher=$(comm -13 <(printf '%s\n' "$launchers_before" | sort -u) \
+                            <(printf '%s\n' "$launchers_after"  | sort -u) | head -1)
+    launcher_body=""
+    [[ -n "$new_launcher" && -f "$new_launcher" ]] && launcher_body=$(cat "$new_launcher")
+}
+
+_run_model_case "$WORK/stderr-10a.log" --rotation "$ROT_REPORT"
+assert_eq "rotation with a /model choice exits 0" "$model_rc" "0"
+assert_contains "successor launcher carries the chosen model" \
+                "$launcher_body" '--dangerously-skip-permissions --model "claude-opus-5" --session-id '
+assert_eq "pin file remembers the model" "$(cat "$MODEL_PIN_FILE" 2>/dev/null)" "claude-opus-5"
+
+# The successor's own transcript has no /model record: the remembered
+# pin must carry over to the next respawn (here: an unresponsive-replace).
+cp "$WORK/pin-jsonl.bak" "$PROJ_DIR/$PIN_SID.jsonl"
+printf '%s\n' "$PIN_SID" > "$PIN_FILE"
+_run_model_case "$WORK/stderr-10b.log" --fresh
+assert_contains "second respawn still carries the remembered model" \
+                "$launcher_body" '--model "claude-opus-5"'
+
+printf '%s\n' "$PIN_SID" > "$PIN_FILE"
+_run_model_case "$WORK/stderr-10c.log" --fresh --model default
+assert_not_contains "--model default drops the flag" "$launcher_body" "--model"
+if [[ -e "$MODEL_PIN_FILE" ]]; then
+    fail "--model default must remove the pin file"
+else
+    pass "--model default removes the pin file"
+fi
+
+printf '%s\n' "$PIN_SID" > "$PIN_FILE"
+_run_model_case "$WORK/stderr-10d.log" --fresh --model 'x"; rm -rf /'
+assert_eq "a malformed --model id is refused with exit 1" "$model_rc" "1"
+assert_eq "a refused --model spawns nothing" "$launcher_body" ""
+rm -f "$MODEL_PIN_FILE" "$ROT_REPORT"
+printf '%s\n' "$PIN_SID" > "$PIN_FILE"
+
 # --- summary ------------------------------------------------------------
 
 echo

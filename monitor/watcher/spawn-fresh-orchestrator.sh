@@ -45,6 +45,15 @@
 #                                              [--reason <text>]
 #                                              [--previous-sid <sid>]
 #                                              [--fresh]
+#                                              [--rotation <report>]
+#                                              [--model <model-id>|default]
+#
+# --model pins the successor's model and remembers it in
+# $NEXUS_ROOT/monitor/.state/orchestrator-model for every later respawn; `default`
+# clears that pin. Without --model the shared helper still carries an
+# operator's `/model` choice over: it reads the outgoing session's
+# transcript, then the remembered pin. With no pin anywhere the launcher
+# carries no --model flag and is unchanged. See _respawn_resolve_model.
 #
 # Env:
 #   NEXUS_ROOT                              required when not running
@@ -98,6 +107,9 @@ FRESH=0
 # rotation is to DROP the accumulated context, so resuming would be a
 # no-op that costs a wake.
 ROTATION_REPORT=""
+# Explicit model pin, forwarded to the shared helper. Empty = let the
+# helper resolve it (session transcript, then the remembered pin).
+MODEL=""
 
 while (( $# > 0 )); do
     case "$1" in
@@ -106,7 +118,8 @@ while (( $# > 0 )); do
         --previous-sid) PREVIOUS_SID="${2:-}"; shift 2 ;;
         --fresh)        FRESH=1; shift ;;
         --rotation)     ROTATION_REPORT="${2:-}"; FRESH=1; shift 2 ;;
-        -h|--help)      sed -n '2,75p' "$0"; exit 0 ;;
+        --model)        MODEL="${2:-}"; shift 2 ;;
+        -h|--help)      sed -n '2,84p' "$0"; exit 0 ;;
         *) echo "spawn-fresh-orchestrator.sh: unknown flag: $1" >&2; exit 1 ;;
     esac
 done
@@ -132,6 +145,13 @@ mkdir -p "$STATE_DIR" || { echo "spawn-fresh-orchestrator.sh: cannot create $STA
 # `_respawn_orchestrator`.
 # shellcheck disable=SC1091
 . "$_script_dir/_respawn.sh"
+
+# Refuse a malformed --model before anything is killed or stamped.
+case "$MODEL" in
+    ""|default|none) ;;
+    *) _respawn_valid_model_id "$MODEL" \
+           || { echo "spawn-fresh-orchestrator.sh: invalid --model id: $MODEL" >&2; exit 1; } ;;
+esac
 
 # Resolve the effective resume mode up front so the situation report,
 # the launcher flags, and the structured event line all agree.
@@ -397,6 +417,7 @@ else
     respawn_opts+=(--no-continue)
 fi
 respawn_opts+=(--prompt-file "$REPORT_FILE" --log-fn log --force-replace)
+[[ -n "$MODEL" ]] && respawn_opts+=(--model "$MODEL")
 
 _respawn_orchestrator "$TARGET" "${respawn_opts[@]}"
 helper_rc=$?

@@ -1426,6 +1426,51 @@ else
 fi
 rm -f "$SID_LAUNCHER"
 
+# (m) compose_launcher: model arg → `--model "<id>"` right after
+# --dangerously-skip-permissions; no model arg → byte-identical launcher.
+MODEL_LAUNCHER="$WORK/model-launcher.sh"
+( CLAUDE_BIN=/usr/bin/true
+  . "$_test_dir/_respawn.sh"
+  _respawn_compose_launcher "$MODEL_LAUNCHER" /tmp/nexus-root "--resume $SID_A" "" orchestrator "$SID_A" "" )
+no_model_body=$(sed '2d' "$MODEL_LAUNCHER")
+( CLAUDE_BIN=/usr/bin/true
+  . "$_test_dir/_respawn.sh"
+  _respawn_compose_launcher "$MODEL_LAUNCHER" /tmp/nexus-root "--resume $SID_A" "" orchestrator "$SID_A" "" "claude-opus-5" )
+model_body=$(sed '2d' "$MODEL_LAUNCHER")
+assert_contains "(m) model pin → --model right after skip-permissions" "$model_body" \
+    '--dangerously-skip-permissions --model "claude-opus-5" --resume '
+assert_eq "(m) the model flag is the ONLY difference" \
+    "$(sed 's/ --model "claude-opus-5"//' <<<"$model_body")" "$no_model_body"
+assert_not_contains "(m) no model arg → no --model flag" "$no_model_body" "--model"
+rm -f "$MODEL_LAUNCHER"
+
+# (n) _respawn_capture_session_model reads only a REAL /model record,
+# skips sidechain + <synthetic> replies, and maps "Default" to clear.
+CAP_ROOT="$WORK/cap-root"
+CAP_SID="11111111-2222-3333-4444-555555555555"
+CAP_HOME="$WORK/cap-home"
+CAP_DIR="$CAP_HOME/.claude/projects/${CAP_ROOT//[^a-zA-Z0-9-]/-}"
+mkdir -p "$CAP_DIR"
+_cap() { HOME="$CAP_HOME" bash -c ". '$_test_dir/_respawn.sh'; _respawn_capture_session_model '$CAP_ROOT' '$CAP_SID'"; }
+cat > "$CAP_DIR/$CAP_SID.jsonl" <<'JSONL'
+{"type":"assistant","isSidechain":false,"message":{"model":"claude-opus-5-5","content":[]}}
+{"type":"user","isSidechain":false,"message":{"role":"user","content":[{"type":"tool_result","content":"<local-command-stdout>Set model to `Haiku`</local-command-stdout>"}]}}
+JSONL
+assert_eq "(n) quoted /model text inside tool output is ignored" "$(_cap)" ""
+cat >> "$CAP_DIR/$CAP_SID.jsonl" <<'JSONL'
+{"type":"user","isSidechain":false,"message":{"role":"user","content":"<local-command-stdout>Set model to `Opus 5`</local-command-stdout>"}}
+{"type":"assistant","isSidechain":false,"message":{"model":"claude-opus-5","content":[]}}
+{"type":"assistant","isSidechain":true,"message":{"model":"claude-haiku-4-5","content":[]}}
+{"type":"assistant","isSidechain":false,"message":{"model":"<synthetic>","content":[]}}
+JSONL
+assert_eq "(n) /model → set to the last main-thread reply's model" "$(_cap)" $'set\tclaude-opus-5'
+cat >> "$CAP_DIR/$CAP_SID.jsonl" <<'JSONL'
+{"type":"user","isSidechain":false,"message":{"role":"user","content":"<local-command-stdout>Set model to `Default (recommended)`</local-command-stdout>"}}
+{"type":"assistant","isSidechain":false,"message":{"model":"claude-opus-5-5","content":[]}}
+JSONL
+assert_eq "(n) /model back to Default → clear" "$(_cap)" $'clear\t'
+rm -rf "$CAP_HOME"
+
 # --- Test 16: incident 2026-06-02 — recovery prompt never instructs
 #     killing the watcher (root cause 2)
 #

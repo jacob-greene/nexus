@@ -774,6 +774,13 @@ at 4x price and rotating afterwards is the worst of both.
    not exist, and seeds your successor's first turn with a preamble
    pointing at it.
 
+   **The model carries over.** If the operator chose a model for you
+   with `/model`, the spawner reads that choice from your transcript
+   and starts your successor on it. It also records it in
+   `monitor/.state/orchestrator-model`, so later respawns keep it too.
+   Do not ask the operator to re-select it. To set or clear the pin
+   explicitly, add `--model <model-id>` or `--model default`.
+
 **Not `ng respawn`.** That verb routes to `spawn-worker.sh --resume`,
 which *resumes* the session — it carries the context forward and
 rotates nothing. It is the right tool for reviving a dead worker, and

@@ -506,7 +506,148 @@ _respawn_write_pin() {
     return 0
 }
 
-# _respawn_compose_launcher <launcher_path> <nexus_root> <continue_flag> <settings_flag> [<target_window>] [<session_id>]
+# --- Orchestrator model pin (jacob-greene/nexus#260) ----------------------
+#
+# The operator can select a non-default model for the orchestrator with
+# `/model`. That choice lives only in the running claude process. Every
+# respawn path (rotation, unresponsive-replace, window-absent) used to
+# start the successor on the ambient default and drop it silently.
+#
+# The pin file `$nexus_root/monitor/.state/orchestrator-model` remembers
+# the choice across respawns. It holds one model id, or is absent. Absent
+# means "no pin": the launcher then carries NO `--model` flag and is
+# byte-identical to the pre-pin launcher. The pin is written from two
+# sources, both resolved inside `_respawn_orchestrator`:
+#   1. an explicit `--model <id>` (`--model default` clears the pin);
+#   2. the outgoing session's own transcript: when it holds an explicit
+#      `/model` command, the model its last main-thread reply ran on.
+# Source 2 needs no operator action and no live agent, so the watcher's
+# unattended respawn paths keep the choice too. Source 1 overrides it.
+
+_respawn_model_pin_file() {
+    printf '%s/monitor/.state/orchestrator-model' "$1"
+}
+
+# Accept model ids and aliases (`opus`, `claude-opus-5`,
+# `claude-opus-5-5[1m]`, `us.anthropic.claude-x-v1:0`). Reject anything
+# that could break out of the double-quoted launcher argument.
+_respawn_valid_model_id() {
+    [[ "${1:-}" =~ ^[A-Za-z0-9][A-Za-z0-9._:@/-]*(\[[A-Za-z0-9]+\])?$ ]]
+}
+
+# _respawn_read_model_pin <nexus_root> → the pinned id, or nothing. rc 0.
+_respawn_read_model_pin() {
+    local f id
+    f=$(_respawn_model_pin_file "$1")
+    [[ -s "$f" ]] || return 0
+    id=$(head -n 1 "$f" 2>/dev/null | tr -d '[:space:]')
+    _respawn_valid_model_id "$id" && printf '%s' "$id"
+    return 0
+}
+
+# _respawn_write_model_pin <nexus_root> <id>   (empty id removes the pin)
+_respawn_write_model_pin() {
+    local nexus_root="$1" id="${2:-}" f tmp
+    f=$(_respawn_model_pin_file "$nexus_root")
+    if [[ -z "$id" ]]; then
+        rm -f "$f" 2>/dev/null
+        return 0
+    fi
+    _respawn_valid_model_id "$id" || return 1
+    mkdir -p "${f%/*}" 2>/dev/null || return 1
+    tmp="${f%/*}/.orchestrator-model.$$.tmp"
+    printf '%s\n' "$id" > "$tmp" 2>/dev/null || { rm -f "$tmp" 2>/dev/null; return 1; }
+    mv -f "$tmp" "$f" 2>/dev/null || { rm -f "$tmp" 2>/dev/null; return 1; }
+}
+
+# _respawn_capture_session_model <nexus_root> <sid>
+#
+# Read the outgoing orchestrator session's transcript for an explicit
+# `/model` choice. Prints one of:
+#   "set\t<model-id>"  — the last `/model` picked a model; <model-id> is
+#                        what the session's last main-thread reply ran on
+#                        (the transcript records only a display name for
+#                        the command itself, so the reply is the id source)
+#   "clear\t"          — the last `/model` went back to the default
+#   nothing            — no `/model` in the session, no reply after it,
+#                        no transcript, or no jq: leave the pin as it is
+# A session that was itself launched with `--model` has no `/model`
+# record, so it prints nothing and the existing pin carries over.
+_respawn_capture_session_model() {
+    local nexus_root="$1" sid="${2:-}"
+    [[ -n "$sid" ]] || return 0
+    command -v jq >/dev/null 2>&1 || return 0
+    local slug jsonl
+    slug="${nexus_root//[^a-zA-Z0-9-]/-}"
+    jsonl="$HOME/.claude/projects/${slug}/${sid}.jsonl"
+    [[ -f "$jsonl" ]] || return 0
+    # Candidate lines by fixed string, then confirm with jq: the string
+    # also appears inside tool output that merely quotes such a record.
+    local ln="" out="" n line
+    while IFS=: read -r n line; do
+        out=$(jq -r 'select(.type == "user" and (.isSidechain | not)
+                        and (.message.content | type) == "string"
+                        and (.message.content | startswith("<local-command-stdout>Set model to")))
+                     | .message.content' <<<"$line" 2>/dev/null) || continue
+        [[ -n "$out" ]] && ln="$n"
+    done < <(LC_ALL=C grep -nF '<local-command-stdout>Set model to' "$jsonl" 2>/dev/null)
+    [[ -n "$ln" ]] || return 0
+    out=$(LC_ALL=C sed -n "${ln}p" "$jsonl" | jq -r '.message.content' 2>/dev/null)
+    if [[ "$out" =~ Set\ model\ to\ \`?[Dd]efault ]]; then
+        printf 'clear\t\n'
+        return 0
+    fi
+    local model
+    model=$(tail -n "+$(( ln + 1 ))" "$jsonl" 2>/dev/null \
+        | LC_ALL=C grep -F '"type":"assistant"' \
+        | jq -r 'select(.type == "assistant" and (.isSidechain | not)) | .message.model // empty' 2>/dev/null \
+        | grep -vxF '<synthetic>' | tail -n 1)
+    _respawn_valid_model_id "$model" || return 0
+    printf 'set\t%s\n' "$model"
+}
+
+# _respawn_resolve_model <nexus_root> <explicit> <outgoing_sid> [<log_fn>]
+#
+# Apply the precedence above, update the pin file, and print the model
+# id the launcher must carry (nothing = no `--model` flag). rc 1 only for
+# an explicit id that fails validation. Callers capture stdout, so every
+# log line goes to stderr.
+_respawn_resolve_model() {
+    local nexus_root="$1" explicit="${2:-}" sid="${3:-}" log_fn="${4:-:}"
+    if [[ -n "$explicit" ]]; then
+        case "$explicit" in
+            default|none)
+                _respawn_write_model_pin "$nexus_root" ""
+                "$log_fn" "model pin cleared (--model $explicit)" >&2
+                return 0 ;;
+        esac
+        _respawn_valid_model_id "$explicit" || {
+            "$log_fn" "refusing invalid --model id: $explicit" >&2
+            return 1
+        }
+        _respawn_write_model_pin "$nexus_root" "$explicit" \
+            || "$log_fn" "warning: failed to write model pin $explicit" >&2
+        printf '%s' "$explicit"
+        return 0
+    fi
+    local cap
+    cap=$(_respawn_capture_session_model "$nexus_root" "$sid")
+    case "${cap%%$'\t'*}" in
+        set)
+            local id="${cap#*$'\t'}"
+            [[ "$id" == "$(_respawn_read_model_pin "$nexus_root")" ]] \
+                || "$log_fn" "model pin set to $id from session $sid's /model choice" >&2
+            _respawn_write_model_pin "$nexus_root" "$id" \
+                || "$log_fn" "warning: failed to write model pin $id" >&2 ;;
+        clear)
+            [[ -n "$(_respawn_read_model_pin "$nexus_root")" ]] \
+                && "$log_fn" "model pin cleared: session $sid chose the default with /model" >&2
+            _respawn_write_model_pin "$nexus_root" "" ;;
+    esac
+    _respawn_read_model_pin "$nexus_root"
+}
+
+# _respawn_compose_launcher <launcher_path> <nexus_root> <continue_flag> <settings_flag> [<target_window>] [<session_id>] [<prompt_arg_file>] [<model_id>]
 #
 # Write a self-deleting /tmp launcher script. The launcher execs
 # $CLAUDE_BIN with --dangerously-skip-permissions, the continue flag
@@ -530,6 +671,7 @@ _respawn_compose_launcher() {
     local target_window="${5:-orchestrator}"
     local session_id="${6:-}"
     local prompt_arg_file="${7:-}"
+    local model_id="${8:-}"
     local sid_export=''
     [[ -n "$session_id" ]] \
         && printf -v sid_export 'export NEXUS_ORCH_SESSION_ID="%s"\n' "$session_id"
@@ -545,6 +687,12 @@ _respawn_compose_launcher() {
         printf -v prompt_read 'prompt=$(<"%s")\nrm -f "%s"\n' "$prompt_arg_file" "$prompt_arg_file"
         prompt_arg=' "$prompt"'
     fi
+    # Optional 8th arg: the orchestrator model pin (see
+    # _respawn_resolve_model). Empty adds NOTHING, so the launcher stays
+    # byte-identical to the unpinned form. Same placement and quoting as
+    # spawn-worker.sh's per-worker `--model`.
+    local model_arg=''
+    [[ -n "$model_id" ]] && model_arg=" --model \"$model_id\""
     cat > "$launcher" <<LAUNCHER
 #!/bin/bash
 rm -f "$launcher"
@@ -554,7 +702,7 @@ export NEXUS_ORCHESTRATOR_WINDOW="$target_window"
 # Join the nexus-wide toolchain (PATH += locals/bin, UV_* -> locals/) so the
 # orchestrator invokes nexus tools by name; guarded silent no-op if absent.
 [ -f "\$NEXUS_ROOT/monitor/locals-env.sh" ] && . "\$NEXUS_ROOT/monitor/locals-env.sh" || true
-${prompt_read}${sid_export}exec "$CLAUDE_BIN" --dangerously-skip-permissions $continue_flag $settings_flag${prompt_arg}
+${prompt_read}${sid_export}exec "$CLAUDE_BIN" --dangerously-skip-permissions${model_arg} $continue_flag $settings_flag${prompt_arg}
 LAUNCHER
     chmod +x "$launcher"
 }
@@ -854,6 +1002,9 @@ _respawn_orchestrator() {
     # liveness-signal comparison.
     local force_replace=0
     local streak_start=0
+    # Explicit model pin (`--model <id>`, or `default` to clear). Empty
+    # defers to the session transcript, then to the remembered pin.
+    local model_explicit=""
     while (( $# > 0 )); do
         case "$1" in
             --no-continue)   no_continue=1; shift ;;
@@ -862,6 +1013,7 @@ _respawn_orchestrator() {
             --log-fn)        log_fn="${2:-:}"; shift 2 ;;
             --force-replace) force_replace=1; shift ;;
             --streak-start)  streak_start="${2:-0}"; shift 2 ;;
+            --model)         model_explicit="${2:-}"; shift 2 ;;
             *) echo "_respawn_orchestrator: unknown flag: $1" >&2; return 1 ;;
         esac
     done
@@ -948,6 +1100,13 @@ _respawn_orchestrator() {
         fi
     fi
 
+    # Resolve the model pin BEFORE the pin write below: the session-id pin
+    # still names the OUTGOING session here, whose transcript carries any
+    # `/model` choice the operator made in it.
+    local model_id
+    model_id=$(_respawn_resolve_model "$NEXUS_ROOT" "$model_explicit" "$(_respawn_read_pin_sid)" "$log_fn") \
+        || return 1
+
     local launcher tmpdir
     tmpdir=$(_respawn_tmpdir)
     launcher=$(mktemp --suffix=.sh "$tmpdir/nexus-respawn-launch-XXXXXX") \
@@ -982,7 +1141,7 @@ _respawn_orchestrator() {
             "$log_fn" "prompt-file is ${prompt_bytes:-?} bytes (cap ${prompt_arg_max}); delivering by paste"
         fi
     fi
-    _respawn_compose_launcher "$launcher" "$NEXUS_ROOT" "$continue_flag" "$settings_flag" "$target" "$spawn_sid" "$prompt_arg_file"
+    _respawn_compose_launcher "$launcher" "$NEXUS_ROOT" "$continue_flag" "$settings_flag" "$target" "$spawn_sid" "$prompt_arg_file" "$model_id"
 
     local spawn_rc=0
     _respawn_spawn_window "$target" "$NEXUS_ROOT" "$launcher" "$force_replace" "$streak_start" \
@@ -1028,6 +1187,7 @@ _respawn_orchestrator() {
         resume) mode_label="resume sid=$resume_sid" ;;
         fresh)  [[ -n "$session_id" ]] && mode_label="fresh sid=$session_id" ;;
     esac
+    [[ -n "$model_id" ]] && mode_label+=" model=$model_id"
     "$log_fn" "spawned new '$target' window via $launcher (mode=$mode_label)"
 
     # Without a prompt-file, the spawn IS the whole delivery; caller
