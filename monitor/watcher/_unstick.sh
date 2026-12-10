@@ -825,15 +825,25 @@ _handle_unstick_window() {
     # either render: the two option literals (`Type something.`
     # penultimate + `Chat about this` final) up to cc 2.1.337, or the
     # numbered `N. Type something else` row from cc 2.1.339. The
-    # bottom-anchored footer gates live-ness; it is matched without
-    # regard to case because cc 2.1.341 lower-cased it.
+    # bottom-anchored footer gates live-ness.
+    #
+    # The footer test differs by render. The older render keeps its
+    # original test, `Esc to cancel`. The newer render needs a dialog key
+    # hint BEFORE `esc to cancel`, matched without regard to case (cc
+    # 2.1.341 lower-cased it; at 44 columns it drops `to navigate`).
+    # `esc to cancel` alone is not enough there: one quoted `Type
+    # something else` row above a permission prompt, whose footer is
+    # `tab to amend · esc to cancel`, would fire Case D (Escape) in
+    # place of Case A (cc-compat skeptic, PR #265, finding 1).
     # `monitor/pane-state.sh::_has_askuq_overlay` is the twin of this
     # test and MUST stay in step with it.
-    if { { grep -qF 'Type something.' <<<"$pane" \
-           && grep -qF 'Chat about this' <<<"$pane"; } \
-         || grep -qE '^[[:space:]]*(❯[[:space:]]+)?[0-9]+\.[[:space:]]+(\[[^]]*\][[:space:]]+)?Type something else[[:space:]]*$' <<<"$pane"; } \
-       && printf '%s\n' "$pane" | grep -v '^[[:space:]]*$' | tail -n 3 \
-            | grep -qiF 'esc to cancel'; then
+    local _askuq_tail
+    _askuq_tail=$(printf '%s\n' "$pane" | grep -v '^[[:space:]]*$' | tail -n 3)
+    if { grep -qF 'Type something.' <<<"$pane" \
+           && grep -qF 'Chat about this' <<<"$pane" \
+           && grep -qF 'Esc to cancel' <<<"$_askuq_tail"; } \
+       || { grep -qE '^[[:space:]]*(❯[[:space:]]+)?[0-9]+\.[[:space:]]+(\[[^]]*\][[:space:]]+)?Type something else[[:space:]]*$' <<<"$pane" \
+           && grep -qiE '(to navigate|enter to select|space to toggle).*esc to cancel' <<<"$_askuq_tail"; }; then
         if [[ "$window" == "${TARGET:-orchestrator}" ]]; then
             _act_askuq "$window" "$pane"
             printf 'askuq'

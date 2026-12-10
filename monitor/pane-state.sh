@@ -440,11 +440,21 @@ _has_trust_overlay() {
 #
 #                      ↑/↓ to navigate · enter to select · esc to cancel
 #
+#                  At 44 columns 2.1.341 drops the first hint and the
+#                  footer reads `enter to select · esc to cancel`.
+#
 #                  One literal is too weak a shape on its own, so this
 #                  shape ALSO needs that footer among the last 3
 #                  non-blank rows (the live-ness gate Case D uses). A
 #                  pane that quotes the dialog keeps the REPL input box
 #                  and status line at the bottom, so it does not match.
+#                  The footer test is `ASKUQ_V2_FOOTER_RE`: a dialog
+#                  key hint (`to navigate`, `enter to select` or `space
+#                  to toggle`) before `esc to cancel`. `esc to cancel`
+#                  alone is NOT enough: a permission prompt ends on
+#                  `tab to amend · esc to cancel`, and a quoted `Type
+#                  something else` row above one must not read as a
+#                  question (cc-compat skeptic, PR #265, finding 1).
 #
 # Before this second shape, a worker waiting on a 2.1.341 question
 # classified as `empty` (cc-eval-341, jacob-greene/nexus#223).
@@ -458,6 +468,7 @@ _has_trust_overlay() {
 # Layer B safety net for orchestrator sessions that started without
 # the hook (stale install, corrupt settings) and for any future tool
 # whose rendered shape carries the same chip-bar signature.
+ASKUQ_V2_FOOTER_RE='(to navigate|enter to select|space to toggle).*esc to cancel'
 _has_askuq_overlay() {
     local plain="$1"
     if grep -qF 'Type something.' <<<"$plain" \
@@ -466,7 +477,7 @@ _has_askuq_overlay() {
     fi
     grep -qE '^[[:space:]]*(❯[[:space:]]+)?[0-9]+\.[[:space:]]+(\[[^]]*\][[:space:]]+)?Type something else[[:space:]]*$' <<<"$plain" \
         && printf '%s\n' "$plain" | grep -v '^[[:space:]]*$' | tail -n 3 \
-            | grep -qiE 'to navigate.*esc to cancel'
+            | grep -qiE "$ASKUQ_V2_FOOTER_RE"
 }
 
 # How many NON-BLANK rows above the input box the over-limit scrape

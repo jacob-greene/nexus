@@ -398,6 +398,35 @@ askuq_v2_quoted_then_repl_pane() {
 EOF
 }
 
+# A permission prompt with one QUOTED `Type something else` row above
+# it. Both releases' permission footers carry `esc to cancel`, so a
+# footer test of `esc to cancel` alone fired Case D (Escape) here in
+# place of Case A (cc-compat skeptic, PR #265, finding 1). `$1` picks
+# the footer: the cc 2.1.341 one by default, or the cc 2.1.280 one.
+permission_with_quoted_v2_row_pane() {
+    local footer="${1:-tab to amend · esc to cancel}"
+    cat <<EOF
+● The detector keys on this row:
+    4. Type something else
+  and on the footer.
+
+● Bash(rm -rf /tmp/x ; echo done)
+────────────────────────────────────────────────────────────────────────
+ Bash command
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for rm commands
+   3. No
+ $footer
+EOF
+}
+
+# A captured fixture as the plain text `tmux capture-pane -p` returns:
+# the same file pane-state.sh is tested on, with the escapes removed.
+fixture_pane() {
+    sed -E $'s/\x1b\\[[0-9;?]*[a-zA-Z]//g' "$_test_dir/fixtures/$1"
+}
+
 # Permission-prompt fixture that happens to embed `Chat about this`
 # in prior turn text — the more dangerous of the two false-positive
 # shapes because Case A's `❯ N.` chevron matches the AskUQ overlay
@@ -986,6 +1015,51 @@ if [[ -n "$fp_v2_a" && "$fp_v2_a" != "$fp_v2_b" ]]; then
 else
     echo "  FAIL: 2.1.341 fingerprints collide ($fp_v2_a vs $fp_v2_b)" >&2; FAIL=$((FAIL+1))
 fi
+
+for _fx in blocked-askuq-cc2.1.341.ansi blocked-askuq-multiselect-cc2.1.341.ansi \
+           blocked-askuq-narrow44-cc2.1.341.ansi; do
+    echo "=== Case D (captured fixture $_fx) → Escape + meta-paste ==="
+    # The same bytes test-pane-state.sh classifies as `blocked`, so the
+    # twins are tested on one input. The narrow44 capture is cc 2.1.341
+    # at 44 columns, where the footer reads `enter to select · esc to
+    # cancel` (cc-compat skeptic, PR #265, finding 2).
+    setup_test
+    fixture_pane "$_fx" > "$PANES_DIR/orchestrator"
+    quiet_pane          > "$PANES_DIR/watcher"
+    WINDOWS_LIST=$'orchestrator\nwatcher'
+    detect_and_unstick
+    log_content=$(<"$UNSTICK_LOG")
+    assert_contains "case D fires on $_fx" "$log_content" "window=orchestrator case=D action=dismissed-and-pasted"
+    teardown_test
+done
+
+for _footer in 'tab to amend · esc to cancel' 'Esc to cancel · Tab to amend'; do
+    echo "=== Case A: permission prompt under a quoted Type-something-else row ($_footer) ==="
+    setup_test
+    permission_with_quoted_v2_row_pane "$_footer" > "$PANES_DIR/perm-win"
+    quiet_pane                                   > "$PANES_DIR/orchestrator"
+    quiet_pane                                   > "$PANES_DIR/watcher"
+    WINDOWS_LIST=$'perm-win\norchestrator\nwatcher'
+    detect_and_unstick
+    log_content=$(<"$UNSTICK_LOG")
+    actions_content=$(<"$ACTIONS")
+    assert_contains "Case A fires ($_footer)" "$log_content" "window=perm-win case=A action=sent-Enter"
+    assert_not_contains "no Case W relay ($_footer)" "$log_content" "case=W"
+    escape_count=$(grep -cE '^send-keys win=perm-win args=Escape' <<<"$actions_content" || true)
+    assert_eq "zero Escape on the permission prompt ($_footer)" "$escape_count" "0"
+    teardown_test
+
+    echo "=== Case A on the TARGET window: same pane does not fire Case D ($_footer) ==="
+    setup_test
+    permission_with_quoted_v2_row_pane "$_footer" > "$PANES_DIR/orchestrator"
+    quiet_pane                                   > "$PANES_DIR/watcher"
+    WINDOWS_LIST=$'orchestrator\nwatcher'
+    detect_and_unstick
+    log_content=$(<"$UNSTICK_LOG")
+    assert_not_contains "no Case D on the orchestrator's permission prompt ($_footer)" "$log_content" "case=D"
+    assert_contains "Case A fires on the orchestrator ($_footer)" "$log_content" "window=orchestrator case=A action=sent-Enter"
+    teardown_test
+done
 
 echo '=== Case D ordering: permission prompt embedding "Chat about this" still fires Case A ==='
 # Audit the original concern: Case A's chevron pattern overlaps with

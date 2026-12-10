@@ -169,7 +169,11 @@ The auto-unstick state machine matches literal dialog text:
   Live-ness: the bottom-anchored navigation footer `Enter to select ·
   ↑/↓ to navigate · Esc to cancel` (lower case and reordered from cc
   2.1.341, `↑/↓ to navigate · enter to select · esc to cancel`) in the
-  last few non-blank lines, matched without regard to case. cc 2.1.339
+  last few non-blank lines. For the newer render the footer must carry
+  a dialog key hint (`to navigate`, `enter to select` or `space to
+  toggle`) before `esc to cancel`, any case: a permission prompt also
+  ends on `esc to cancel`, and at 44 columns 2.1.341 drops `to
+  navigate`. cc 2.1.339
   and 2.1.341 broke the older test (cc-eval-341). The same test lives
   in `monitor/pane-state.sh::_has_askuq_overlay` (the `blocked` state),
   so re-verify both files. Case D is matched BEFORE Case A
