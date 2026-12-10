@@ -412,6 +412,10 @@ cch_capture() {
 # is generous against the measured dialog, whose option rows sit two to
 # four rows above the footer, and it tolerates a longer option list.
 #
+# CASE. Both footer phrases are matched without regard to case. cc
+# 2.1.341 lower-cased every dialog key hint and swapped their order:
+# `tab to amend · esc to cancel` (cc-eval-341, jacob-greene/nexus#223).
+#
 # Two rows of slack for `Tab to amend` rather than requiring the same
 # row: both measured releases render one footer row, but a narrow pane
 # could wrap it.
@@ -421,7 +425,7 @@ cch_capture() {
 _cch_dialog_window() {
     local plain="$1"
     awk '
-        { line[NR] = $0; if (index($0, "Esc to cancel")) anchor = NR }
+        { line[NR] = $0; if (index(tolower($0), "esc to cancel")) anchor = NR }
         END {
             if (!anchor) exit 1
             start = anchor - 8; if (start < 1) start = 1
@@ -607,7 +611,7 @@ cch_has_permission_dialog() {
     above=$(grep '^A|' <<<"$window" | sed 's/^A|//')
     whole=$(sed 's/^[AB]|//' <<<"$window")
     _cch_option_run_ok "$above" \
-        && grep -qF 'Tab to amend' <<<"$whole"
+        && grep -qiF 'tab to amend' <<<"$whole"
 }
 
 # Assertion. rc 0 if the frame carries the dialog; otherwise rc 1 AND a
@@ -656,7 +660,7 @@ cch_assert_permission_dialog() {
                     && printf ' a chevron row'
                 printf '\n'
             fi
-            grep -qF 'Tab to amend' <<<"$whole" \
+            grep -qiF 'tab to amend' <<<"$whole" \
                 || printf '    - the footer phrase `Tab to amend`, at or near the footer\n'
         fi
         printf '  frame captured:\n'

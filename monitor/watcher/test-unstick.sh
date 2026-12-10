@@ -340,6 +340,64 @@ askuq_quoted_overlay_then_repl_pane() {
 EOF
 }
 
+# The cc 2.1.339+ AskUserQuestion render, as measured on 2.1.341 and
+# 2.1.345 (cc-eval-341, jacob-greene/nexus#223). `Chat about this` is
+# gone, the free-form row reads `N. Type something else`, and the key
+# hints are lower case. `$1` varies the question for fingerprint tests.
+askuq_v2_pane() {
+    local q="${1:-Which color should the demo use?}"
+    cat <<EOF
+  Ask · Color
+  $q
+  ❯ 1. Blue
+       Calm and classic
+    2. Green
+       Fresh and natural
+    3. Red
+       Bold and energetic
+    4. Type something else
+  ↑/↓ to navigate · enter to select · esc to cancel
+EOF
+}
+
+# The cc 2.1.339+ multi-select render: the free-form row carries a
+# checkbox (`N. [ ] Type something else`) and a `Submit` row follows.
+askuq_v2_multiselect_pane() {
+    cat <<'EOF'
+  Ask · Toppings
+  Which toppings do you want?
+  ❯ 1. [ ] Cheese
+           Melted
+    2. [ ] Olives
+           Salty
+    3. [ ] Type something else
+       Submit
+  ↑/↓ to navigate · space to toggle · esc to cancel
+EOF
+}
+
+# The cc 2.1.339+ render QUOTED in scrollback, with the REPL chrome at
+# the bottom. The footer is present but not bottom-anchored, so the
+# live-ness gate must reject it, as for the older render.
+askuq_v2_quoted_then_repl_pane() {
+    cat <<'EOF'
+● Here is the new overlay shape:
+
+  Which color should the demo use?
+  ❯ 1. Blue
+    4. Type something else
+  ↑/↓ to navigate · enter to select · esc to cancel
+
+● That is the row the detector keys on. Continuing.
+
+───────────────────────────────────────────────────────────────
+❯
+───────────────────────────────────────────────────────────────
+  ◉ claude-opus-4-8[1m] │ █▉░░░░░░░▓ 285K/1.0M │ ⚡100% │ $345.89
+  -- INSERT -- ⏵⏵ bypass permissions on (shift+tab to cycle)
+EOF
+}
+
 # Permission-prompt fixture that happens to embed `Chat about this`
 # in prior turn text — the more dangerous of the two false-positive
 # shapes because Case A's `❯ N.` chevron matches the AskUQ overlay
@@ -883,6 +941,52 @@ escape_count=$(grep -cE '^send-keys win=orchestrator args=Escape' <<<"$actions_c
 assert_eq "orchestrator received zero Escape on quoted overlay" "$escape_count" "0"
 teardown_test
 
+echo '=== Case D (cc 2.1.339+ render): live overlay → Escape + meta-paste ==='
+# Regression for cc-eval-341: the 2.1.341 render has no `Chat about
+# this` and a lower-case footer, so the old predicate never matched.
+setup_test
+askuq_v2_pane > "$PANES_DIR/orchestrator"
+quiet_pane    > "$PANES_DIR/watcher"
+WINDOWS_LIST=$'orchestrator\nwatcher'
+detect_and_unstick
+log_content=$(<"$UNSTICK_LOG")
+actions_content=$(<"$ACTIONS")
+assert_contains "case D fires on the 2.1.341 render" "$log_content" "window=orchestrator case=D action=dismissed-and-pasted"
+assert_contains "Escape was sent on the 2.1.341 render" "$actions_content" "send-keys win=orchestrator args=Escape"
+teardown_test
+
+echo '=== Case D (cc 2.1.339+ render): multi-select overlay → Escape + meta-paste ==='
+setup_test
+askuq_v2_multiselect_pane > "$PANES_DIR/orchestrator"
+quiet_pane                > "$PANES_DIR/watcher"
+WINDOWS_LIST=$'orchestrator\nwatcher'
+detect_and_unstick
+log_content=$(<"$UNSTICK_LOG")
+assert_contains "case D fires on the 2.1.341 multi-select render" "$log_content" "window=orchestrator case=D action=dismissed-and-pasted"
+teardown_test
+
+echo '=== Case D (cc 2.1.339+ render): quoted overlay above REPL chrome does NOT trigger ==='
+setup_test
+askuq_v2_quoted_then_repl_pane > "$PANES_DIR/orchestrator"
+quiet_pane                     > "$PANES_DIR/watcher"
+WINDOWS_LIST=$'orchestrator\nwatcher'
+detect_and_unstick
+log_content=$(<"$UNSTICK_LOG")
+actions_content=$(<"$ACTIONS")
+assert_not_contains "no Case D on a quoted 2.1.341 overlay" "$log_content" "case=D"
+escape_count=$(grep -cE '^send-keys win=orchestrator args=Escape' <<<"$actions_content" || true)
+assert_eq "zero Escape on a quoted 2.1.341 overlay" "$escape_count" "0"
+teardown_test
+
+echo '=== Case D (cc 2.1.339+ render): distinct questions fingerprint differently ==='
+fp_v2_a=$(askuq_v2_pane "Q1?" | _unstick_fingerprint_askuq)
+fp_v2_b=$(askuq_v2_pane "A completely different question?" | _unstick_fingerprint_askuq)
+if [[ -n "$fp_v2_a" && "$fp_v2_a" != "$fp_v2_b" ]]; then
+    echo "  PASS: 2.1.341 fingerprints differ by question"; PASS=$((PASS+1))
+else
+    echo "  FAIL: 2.1.341 fingerprints collide ($fp_v2_a vs $fp_v2_b)" >&2; FAIL=$((FAIL+1))
+fi
+
 echo '=== Case D ordering: permission prompt embedding "Chat about this" still fires Case A ==='
 # Audit the original concern: Case A's chevron pattern overlaps with
 # AskUQ overlays. On the in-scope (orchestrator) window the Case-D-
@@ -1035,6 +1139,33 @@ WINDOWS_LIST=$'some-worker\norchestrator'
 detect_and_unstick
 log_content=$(<"$UNSTICK_LOG")
 assert_not_contains "no Case W on quoted overlay" "$log_content" "case=W"
+teardown_test
+
+echo '=== Case W (cc 2.1.339+ render): live overlay on a worker starts an episode ==='
+# Regression for cc-eval-341: a worker waiting on a 2.1.341 question
+# must start the blocked-question relay, never get keys.
+setup_test
+askuq_v2_pane > "$PANES_DIR/some-worker"
+quiet_pane    > "$PANES_DIR/orchestrator"
+quiet_pane    > "$PANES_DIR/watcher"
+WINDOWS_LIST=$'some-worker\norchestrator\nwatcher'
+detect_and_unstick
+log_content=$(<"$UNSTICK_LOG")
+actions_content=$(<"$ACTIONS")
+W2_FP=$(askuq_v2_pane | _unstick_fingerprint_askuq)
+assert_contains "case W first sighting on the 2.1.341 render" "$log_content" "window=some-worker case=W action=first-seen fp=$W2_FP"
+worker_keys=$(grep -cE '^send-keys win=some-worker' <<<"$actions_content" || true)
+assert_eq "worker on the 2.1.341 render received zero keys" "$worker_keys" "0"
+teardown_test
+
+echo '=== Case W FP (cc 2.1.339+ render): quoted overlay on a worker does NOT trigger ==='
+setup_test
+askuq_v2_quoted_then_repl_pane > "$PANES_DIR/some-worker"
+quiet_pane                     > "$PANES_DIR/orchestrator"
+WINDOWS_LIST=$'some-worker\norchestrator'
+detect_and_unstick
+log_content=$(<"$UNSTICK_LOG")
+assert_not_contains "no Case W on a quoted 2.1.341 overlay" "$log_content" "case=W"
 teardown_test
 
 echo '=== Case W scope: TARGET window still takes Case D, never the relay ==='

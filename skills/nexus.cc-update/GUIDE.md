@@ -161,11 +161,18 @@ The auto-unstick state machine matches literal dialog text:
   `What do you want to do?` text + the `❯ N.` numbered-option chevron.
   Action: auto-Enter the first option. If the release rewords the
   permission prompt or restyles the chevron, Case A stops firing.
-- **Case D (AskUserQuestion chip-bar dialog)** — a **shape gate** (the
+- **Case D (AskUserQuestion chip-bar dialog)** — a **shape gate** AND
+  a **live-ness gate**. Shape, either render: up to cc 2.1.337 the
   chip-bar's two final options `Type something.` penultimate + `Chat
-  about this` final) AND a **live-ness gate** (the bottom-anchored
-  navigation footer `Enter to select · ↑/↓ to navigate · Esc to cancel`
-  in the last few non-blank lines). Case D is matched BEFORE Case A
+  about this` final; from cc 2.1.339 a numbered `N. Type something
+  else` row (`N. [ ] Type something else` in a multi-select question).
+  Live-ness: the bottom-anchored navigation footer `Enter to select ·
+  ↑/↓ to navigate · Esc to cancel` (lower case and reordered from cc
+  2.1.341, `↑/↓ to navigate · enter to select · esc to cancel`) in the
+  last few non-blank lines, matched without regard to case. cc 2.1.339
+  and 2.1.341 broke the older test (cc-eval-341). The same test lives
+  in `monitor/pane-state.sh::_has_askuq_overlay` (the `blocked` state),
+  so re-verify both files. Case D is matched BEFORE Case A
   (Case A's chevron would also match an AskUQ overlay). A change to the
   chip literals or the footer wording breaks the guard — and Case D is
   gated to the orchestrator window + a live-overlay check (#198), so

@@ -27,6 +27,8 @@ autosuggest-bare-dim-cc2.1.220.ansi
 autosuggest-merge-win3.ansi
 autosuggest-review-win6.ansi
 autosuggest-why-win4.ansi
+blocked-askuq-cc2.1.341.ansi
+blocked-askuq-multiselect-cc2.1.341.ansi
 blocked-askuq-synthetic.ansi
 blocked-permission-synthetic.ansi
 blocked-ratelimit-synthetic.ansi
@@ -37,6 +39,7 @@ busy-mid-render-no-chevron-synthetic.ansi
 busy-orchestrator-win1.ansi
 busy-queued-message-synthetic.ansi
 busy-resumed-after-overlimit-synthetic.ansi
+idle-askuq-quoted-cc2.1.341-synthetic.ansi
 idle-empty-post-turn-realmodel.ansi
 idle-empty-synthetic.ansi
 idle-empty-with-dim-chrome-synthetic.ansi

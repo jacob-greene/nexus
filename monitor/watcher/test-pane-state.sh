@@ -186,7 +186,7 @@ prefix_exempt() {
 # and the third file is the one a reviewer reads as a number. Bump it in the
 # same commit that adds or removes a fixture; if you forget, the suite fails
 # and prints both the number it found and the number it wanted.
-MANIFEST_EXPECTED_FIXTURES=34
+MANIFEST_EXPECTED_FIXTURES=37
 
 echo "=== tracked-fixture manifest ==="
 MANIFEST_FILE="$FIX_DIR/MANIFEST"

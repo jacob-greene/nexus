@@ -161,12 +161,18 @@
 #      settings file is missing, corrupt, or older than the hook
 #      landing, and for any future modal whose rendered shape carries
 #      the same chip-bar signature. The detection signature combines a
-#      shape gate with a live-ness gate. Shape: the chip-bar's two
-#      final options (`Type something.` penultimate + `Chat about this`
-#      final). Live-ness: the navigation footer (`Esc to cancel`,
-#      rendered as `Enter to select · ↑/↓ to navigate · Esc to cancel`)
-#      must appear at the BOTTOM of the pane — within the last few
-#      non-blank lines, where a live overlay always renders it. The
+#      shape gate with a live-ness gate. Shape, either of two renders:
+#      up to cc 2.1.337, the chip-bar's two final options (`Type
+#      something.` penultimate + `Chat about this` final); from cc
+#      2.1.339, a numbered `N. Type something else` option row (`N. [ ]
+#      Type something else` in a multi-select question), since 2.1.339
+#      removed `Chat about this`. Live-ness: the navigation footer
+#      (`Esc to cancel`, rendered as `Enter to select · ↑/↓ to navigate
+#      · Esc to cancel`; lower case from cc 2.1.341, `↑/↓ to navigate ·
+#      enter to select · esc to cancel`, so it is matched without
+#      regard to case) must appear at the BOTTOM of the pane — within
+#      the last few non-blank lines, where a live overlay always
+#      renders it. The
 #      option literals alone are insufficient: a single line of prose
 #      enumerating them (a worker summarising the Claude-Code
 #      TUI-state-detection surface, say) satisfied both and false-
@@ -549,7 +555,8 @@ _act_api_error() {
 
 # Stable fingerprint of an AskUserQuestion chip-bar overlay. Pulls
 # the lines that carry the chip-bar's distinguishing markers (the
-# `Type something.` and `Chat about this` literals, the numbered
+# `Type something.` and `Chat about this` literals, or `Type something
+# else` from cc 2.1.339, the numbered
 # options, and any question line ending in `?`) and hashes them.
 # Cosmetic chrome — chip arrows, status-bar bytes — is excluded so
 # the same dialog yields the same fingerprint across poll cycles,
@@ -560,7 +567,7 @@ _act_api_error() {
 # with the same options would silently be treated as a single
 # already-handled fp).
 _unstick_fingerprint_askuq() {
-    grep -E '(Type something\.|Chat about this|^[[:space:]]*[0-9]+\.[[:space:]]|❯[[:space:]]+[0-9]+\.|\?[[:space:]]*$)' \
+    grep -E '(Type something\.|Type something else|Chat about this|^[[:space:]]*[0-9]+\.[[:space:]]|❯[[:space:]]+[0-9]+\.|\?[[:space:]]*$)' \
         | sha1sum | cut -c1-12
 }
 
@@ -786,7 +793,7 @@ _handle_unstick_window() {
     # `❯ N.` chevron pattern would otherwise auto-Enter the first
     # option of an AskUQ overlay, silently mis-selecting whichever
     # option happens to be highlighted. Case C (api-error chip) is
-    # disjoint from all menus (no `Type something.` / `Chat about
+    # disjoint from all menus (no `Type something` / `Chat about
     # this` / `What do you want to do?` / `Do you want to proceed?`
     # text), so its position in the chain is incidental.
     if grep -qE 'What do you want to do\?' <<<"$pane" \
@@ -814,13 +821,19 @@ _handle_unstick_window() {
     # worker's TUI-surface inventory, or echoing a captured overlay —
     # keeps the normal Claude Code REPL chrome (input box + `◉ model`
     # status line) or other output at the bottom, pushing any mention
-    # of the footer above the slice. The two option literals
-    # (`Type something.` penultimate + `Chat about this` final) gate
-    # the chip-bar shape; the bottom-anchored footer gates live-ness.
-    if grep -qF 'Type something.' <<<"$pane" \
-       && grep -qF 'Chat about this' <<<"$pane" \
+    # of the footer above the slice. The chip-bar shape is gated by
+    # either render: the two option literals (`Type something.`
+    # penultimate + `Chat about this` final) up to cc 2.1.337, or the
+    # numbered `N. Type something else` row from cc 2.1.339. The
+    # bottom-anchored footer gates live-ness; it is matched without
+    # regard to case because cc 2.1.341 lower-cased it.
+    # `monitor/pane-state.sh::_has_askuq_overlay` is the twin of this
+    # test and MUST stay in step with it.
+    if { { grep -qF 'Type something.' <<<"$pane" \
+           && grep -qF 'Chat about this' <<<"$pane"; } \
+         || grep -qE '^[[:space:]]*(❯[[:space:]]+)?[0-9]+\.[[:space:]]+(\[[^]]*\][[:space:]]+)?Type something else[[:space:]]*$' <<<"$pane"; } \
        && printf '%s\n' "$pane" | grep -v '^[[:space:]]*$' | tail -n 3 \
-            | grep -qF 'Esc to cancel'; then
+            | grep -qiF 'esc to cancel'; then
         if [[ "$window" == "${TARGET:-orchestrator}" ]]; then
             _act_askuq "$window" "$pane"
             printf 'askuq'
