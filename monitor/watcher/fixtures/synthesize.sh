@@ -24,6 +24,20 @@ NBSP=$'\xc2\xa0'
     printf '  ${ESC}[38;5;246m-- INSERT -- ⏵⏵ bypass permissions on${ESC}[0m\n'
 } > idle-empty-synthetic.ansi
 
+# --- idle: a cc 2.1.339+ AskUserQuestion overlay QUOTED above idle chrome --
+# The quoted block carries the `N. Type something else` row and the
+# lower-case footer, but the idle REPL chrome sits at the bottom. The
+# live-ness gate in pane-state.sh::_has_askuq_overlay must reject it.
+{
+    printf '%s\n' '● Here is the new overlay shape:' '' \
+        '  Which color should the demo use?' \
+        '  ❯ 1. Blue' \
+        '    4. Type something else' \
+        '  ↑/↓ to navigate · enter to select · esc to cancel' '' \
+        '● That is the row the detector keys on. Continuing.' ''
+    cat idle-empty-synthetic.ansi
+} > idle-askuq-quoted-cc2.1.341-synthetic.ansi
+
 # --- user-typing: bright-text marker on input row --------------------------
 # Per the research-agent's note: typed prefix renders bright (\x1b[38;5;231m)
 # with the cursor cell at the end of the typed text.

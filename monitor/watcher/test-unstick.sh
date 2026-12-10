@@ -340,6 +340,93 @@ askuq_quoted_overlay_then_repl_pane() {
 EOF
 }
 
+# The cc 2.1.339+ AskUserQuestion render, as measured on 2.1.341 and
+# 2.1.345 (cc-eval-341, jacob-greene/nexus#223). `Chat about this` is
+# gone, the free-form row reads `N. Type something else`, and the key
+# hints are lower case. `$1` varies the question for fingerprint tests.
+askuq_v2_pane() {
+    local q="${1:-Which color should the demo use?}"
+    cat <<EOF
+  Ask · Color
+  $q
+  ❯ 1. Blue
+       Calm and classic
+    2. Green
+       Fresh and natural
+    3. Red
+       Bold and energetic
+    4. Type something else
+  ↑/↓ to navigate · enter to select · esc to cancel
+EOF
+}
+
+# The cc 2.1.339+ multi-select render: the free-form row carries a
+# checkbox (`N. [ ] Type something else`) and a `Submit` row follows.
+askuq_v2_multiselect_pane() {
+    cat <<'EOF'
+  Ask · Toppings
+  Which toppings do you want?
+  ❯ 1. [ ] Cheese
+           Melted
+    2. [ ] Olives
+           Salty
+    3. [ ] Type something else
+       Submit
+  ↑/↓ to navigate · space to toggle · esc to cancel
+EOF
+}
+
+# The cc 2.1.339+ render QUOTED in scrollback, with the REPL chrome at
+# the bottom. The footer is present but not bottom-anchored, so the
+# live-ness gate must reject it, as for the older render.
+askuq_v2_quoted_then_repl_pane() {
+    cat <<'EOF'
+● Here is the new overlay shape:
+
+  Which color should the demo use?
+  ❯ 1. Blue
+    4. Type something else
+  ↑/↓ to navigate · enter to select · esc to cancel
+
+● That is the row the detector keys on. Continuing.
+
+───────────────────────────────────────────────────────────────
+❯
+───────────────────────────────────────────────────────────────
+  ◉ claude-opus-4-8[1m] │ █▉░░░░░░░▓ 285K/1.0M │ ⚡100% │ $345.89
+  -- INSERT -- ⏵⏵ bypass permissions on (shift+tab to cycle)
+EOF
+}
+
+# A permission prompt with one QUOTED `Type something else` row above
+# it. Both releases' permission footers carry `esc to cancel`, so a
+# footer test of `esc to cancel` alone fired Case D (Escape) here in
+# place of Case A (cc-compat skeptic, PR #265, finding 1). `$1` picks
+# the footer: the cc 2.1.341 one by default, or the cc 2.1.280 one.
+permission_with_quoted_v2_row_pane() {
+    local footer="${1:-tab to amend · esc to cancel}"
+    cat <<EOF
+● The detector keys on this row:
+    4. Type something else
+  and on the footer.
+
+● Bash(rm -rf /tmp/x ; echo done)
+────────────────────────────────────────────────────────────────────────
+ Bash command
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for rm commands
+   3. No
+ $footer
+EOF
+}
+
+# A captured fixture as the plain text `tmux capture-pane -p` returns:
+# the same file pane-state.sh is tested on, with the escapes removed.
+fixture_pane() {
+    sed -E $'s/\x1b\\[[0-9;?]*[a-zA-Z]//g' "$_test_dir/fixtures/$1"
+}
+
 # Permission-prompt fixture that happens to embed `Chat about this`
 # in prior turn text — the more dangerous of the two false-positive
 # shapes because Case A's `❯ N.` chevron matches the AskUQ overlay
@@ -883,6 +970,97 @@ escape_count=$(grep -cE '^send-keys win=orchestrator args=Escape' <<<"$actions_c
 assert_eq "orchestrator received zero Escape on quoted overlay" "$escape_count" "0"
 teardown_test
 
+echo '=== Case D (cc 2.1.339+ render): live overlay → Escape + meta-paste ==='
+# Regression for cc-eval-341: the 2.1.341 render has no `Chat about
+# this` and a lower-case footer, so the old predicate never matched.
+setup_test
+askuq_v2_pane > "$PANES_DIR/orchestrator"
+quiet_pane    > "$PANES_DIR/watcher"
+WINDOWS_LIST=$'orchestrator\nwatcher'
+detect_and_unstick
+log_content=$(<"$UNSTICK_LOG")
+actions_content=$(<"$ACTIONS")
+assert_contains "case D fires on the 2.1.341 render" "$log_content" "window=orchestrator case=D action=dismissed-and-pasted"
+assert_contains "Escape was sent on the 2.1.341 render" "$actions_content" "send-keys win=orchestrator args=Escape"
+teardown_test
+
+echo '=== Case D (cc 2.1.339+ render): multi-select overlay → Escape + meta-paste ==='
+setup_test
+askuq_v2_multiselect_pane > "$PANES_DIR/orchestrator"
+quiet_pane                > "$PANES_DIR/watcher"
+WINDOWS_LIST=$'orchestrator\nwatcher'
+detect_and_unstick
+log_content=$(<"$UNSTICK_LOG")
+assert_contains "case D fires on the 2.1.341 multi-select render" "$log_content" "window=orchestrator case=D action=dismissed-and-pasted"
+teardown_test
+
+echo '=== Case D (cc 2.1.339+ render): quoted overlay above REPL chrome does NOT trigger ==='
+setup_test
+askuq_v2_quoted_then_repl_pane > "$PANES_DIR/orchestrator"
+quiet_pane                     > "$PANES_DIR/watcher"
+WINDOWS_LIST=$'orchestrator\nwatcher'
+detect_and_unstick
+log_content=$(<"$UNSTICK_LOG")
+actions_content=$(<"$ACTIONS")
+assert_not_contains "no Case D on a quoted 2.1.341 overlay" "$log_content" "case=D"
+escape_count=$(grep -cE '^send-keys win=orchestrator args=Escape' <<<"$actions_content" || true)
+assert_eq "zero Escape on a quoted 2.1.341 overlay" "$escape_count" "0"
+teardown_test
+
+echo '=== Case D (cc 2.1.339+ render): distinct questions fingerprint differently ==='
+fp_v2_a=$(askuq_v2_pane "Q1?" | _unstick_fingerprint_askuq)
+fp_v2_b=$(askuq_v2_pane "A completely different question?" | _unstick_fingerprint_askuq)
+if [[ -n "$fp_v2_a" && "$fp_v2_a" != "$fp_v2_b" ]]; then
+    echo "  PASS: 2.1.341 fingerprints differ by question"; PASS=$((PASS+1))
+else
+    echo "  FAIL: 2.1.341 fingerprints collide ($fp_v2_a vs $fp_v2_b)" >&2; FAIL=$((FAIL+1))
+fi
+
+for _fx in blocked-askuq-cc2.1.341.ansi blocked-askuq-multiselect-cc2.1.341.ansi \
+           blocked-askuq-narrow44-cc2.1.341.ansi; do
+    echo "=== Case D (captured fixture $_fx) → Escape + meta-paste ==="
+    # The same bytes test-pane-state.sh classifies as `blocked`, so the
+    # twins are tested on one input. The narrow44 capture is cc 2.1.341
+    # at 44 columns, where the footer reads `enter to select · esc to
+    # cancel` (cc-compat skeptic, PR #265, finding 2).
+    setup_test
+    fixture_pane "$_fx" > "$PANES_DIR/orchestrator"
+    quiet_pane          > "$PANES_DIR/watcher"
+    WINDOWS_LIST=$'orchestrator\nwatcher'
+    detect_and_unstick
+    log_content=$(<"$UNSTICK_LOG")
+    assert_contains "case D fires on $_fx" "$log_content" "window=orchestrator case=D action=dismissed-and-pasted"
+    teardown_test
+done
+
+for _footer in 'tab to amend · esc to cancel' 'Esc to cancel · Tab to amend'; do
+    echo "=== Case A: permission prompt under a quoted Type-something-else row ($_footer) ==="
+    setup_test
+    permission_with_quoted_v2_row_pane "$_footer" > "$PANES_DIR/perm-win"
+    quiet_pane                                   > "$PANES_DIR/orchestrator"
+    quiet_pane                                   > "$PANES_DIR/watcher"
+    WINDOWS_LIST=$'perm-win\norchestrator\nwatcher'
+    detect_and_unstick
+    log_content=$(<"$UNSTICK_LOG")
+    actions_content=$(<"$ACTIONS")
+    assert_contains "Case A fires ($_footer)" "$log_content" "window=perm-win case=A action=sent-Enter"
+    assert_not_contains "no Case W relay ($_footer)" "$log_content" "case=W"
+    escape_count=$(grep -cE '^send-keys win=perm-win args=Escape' <<<"$actions_content" || true)
+    assert_eq "zero Escape on the permission prompt ($_footer)" "$escape_count" "0"
+    teardown_test
+
+    echo "=== Case A on the TARGET window: same pane does not fire Case D ($_footer) ==="
+    setup_test
+    permission_with_quoted_v2_row_pane "$_footer" > "$PANES_DIR/orchestrator"
+    quiet_pane                                   > "$PANES_DIR/watcher"
+    WINDOWS_LIST=$'orchestrator\nwatcher'
+    detect_and_unstick
+    log_content=$(<"$UNSTICK_LOG")
+    assert_not_contains "no Case D on the orchestrator's permission prompt ($_footer)" "$log_content" "case=D"
+    assert_contains "Case A fires on the orchestrator ($_footer)" "$log_content" "window=orchestrator case=A action=sent-Enter"
+    teardown_test
+done
+
 echo '=== Case D ordering: permission prompt embedding "Chat about this" still fires Case A ==='
 # Audit the original concern: Case A's chevron pattern overlaps with
 # AskUQ overlays. On the in-scope (orchestrator) window the Case-D-
@@ -1035,6 +1213,33 @@ WINDOWS_LIST=$'some-worker\norchestrator'
 detect_and_unstick
 log_content=$(<"$UNSTICK_LOG")
 assert_not_contains "no Case W on quoted overlay" "$log_content" "case=W"
+teardown_test
+
+echo '=== Case W (cc 2.1.339+ render): live overlay on a worker starts an episode ==='
+# Regression for cc-eval-341: a worker waiting on a 2.1.341 question
+# must start the blocked-question relay, never get keys.
+setup_test
+askuq_v2_pane > "$PANES_DIR/some-worker"
+quiet_pane    > "$PANES_DIR/orchestrator"
+quiet_pane    > "$PANES_DIR/watcher"
+WINDOWS_LIST=$'some-worker\norchestrator\nwatcher'
+detect_and_unstick
+log_content=$(<"$UNSTICK_LOG")
+actions_content=$(<"$ACTIONS")
+W2_FP=$(askuq_v2_pane | _unstick_fingerprint_askuq)
+assert_contains "case W first sighting on the 2.1.341 render" "$log_content" "window=some-worker case=W action=first-seen fp=$W2_FP"
+worker_keys=$(grep -cE '^send-keys win=some-worker' <<<"$actions_content" || true)
+assert_eq "worker on the 2.1.341 render received zero keys" "$worker_keys" "0"
+teardown_test
+
+echo '=== Case W FP (cc 2.1.339+ render): quoted overlay on a worker does NOT trigger ==='
+setup_test
+askuq_v2_quoted_then_repl_pane > "$PANES_DIR/some-worker"
+quiet_pane                     > "$PANES_DIR/orchestrator"
+WINDOWS_LIST=$'some-worker\norchestrator'
+detect_and_unstick
+log_content=$(<"$UNSTICK_LOG")
+assert_not_contains "no Case W on a quoted 2.1.341 overlay" "$log_content" "case=W"
 teardown_test
 
 echo '=== Case W scope: TARGET window still takes Case D, never the relay ==='

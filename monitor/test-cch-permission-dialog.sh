@@ -263,6 +263,23 @@ FRAME_CHEVRON_ON_3=${FRAME_WRITE/ ❯ 1. Yes
    2. Yes, allow all edits during this session (shift+tab)
  ❯ 3. No}
 
+# Verbatim capture, cc 2.1.341: a Bash permission dialog. 2.1.341
+# lower-cased the key hints and swapped their order, so the footer reads
+# `tab to amend · esc to cancel` (cc-eval-341, jacob-greene/nexus#223).
+read -r -d '' FRAME_BASH_341 <<'EOF'
+────────────────────────────────────────────────────────────────────────
+ Bash command
+ x
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ rm -rf / ; echo done
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Dangerous rm operation on critical path: /
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+ tab to amend · esc to cancel
+EOF
+
 # ---- positive: real frames must match ------------------------------------
 echo "=== frames that DO carry a permission dialog ==="
 should_match "Write dialog (\"Do you want to create …?\")"          "$FRAME_WRITE"
@@ -271,6 +288,7 @@ should_match "two-option dialog (decline row is \`2. No\`)"          "$FRAME_TWO
 should_match "decline row with trailing text (\`3. No, and tell …\`)" "$FRAME_NO_WITH_TEXT"
 should_match "chevron arrowed down to option 2"                      "$FRAME_CHEVRON_ON_2"
 should_match "chevron arrowed down to option 3"                      "$FRAME_CHEVRON_ON_3"
+should_match "cc 2.1.341 dialog (lower-case, reordered footer)"      "$FRAME_BASH_341"
 
 # ---- negative controls: the point of the exercise ------------------------
 echo
