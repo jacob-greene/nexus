@@ -1015,6 +1015,9 @@ being streamed into a tool result, not a slow API. `--stat` writes the
 live body to `monitor/.state/dashboard.live.md`, so you can read it
 deliberately if you decide you need the text. It never writes
 `monitor/.state/dashboard.md`, so an unpushed edit there is safe.
+The snapshot is read-only: it is only as fresh as the last `--stat`,
+so `ng dashboard put` refuses it as a `--body-file`. To edit, run plain
+`get` and edit `monitor/.state/dashboard.md`.
 
 ```
 dashboard #1: 4550 bytes, 74 lines, 6 sections (budget 12000 bytes)

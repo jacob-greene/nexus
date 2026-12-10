@@ -829,6 +829,32 @@ after=$(<"$WORK/state/dashboard.md")
 assert_eq        "working copy byte-identical"       "$after" "$before"
 assert_contains  "unpushed edit survives --stat"     "$after" "MY UNPUSHED REWRITE"
 
+# #209: the `--stat` snapshot is only as fresh as the last `--stat`. An
+# agent that edits it and puts it reverts every publish made since, and
+# every schema guard passes on a stale well-formed body. `--stat` must
+# name the real edit path, and `put` must refuse the snapshot by path.
+echo '=== ng dashboard get --stat → names the edit path, not just the snapshot (#209) ==='
+rm -rf "$WORK/state"
+run_ng out err rc dashboard get --stat
+assert_contains  "snapshot labelled read-only"       "$out" "read-only snapshot"
+assert_contains  "names the working copy to edit"    "$out" "$WORK/state/dashboard.md"
+
+echo '=== ng dashboard put --body-file <--stat snapshot> → exit 1, no PATCH (#209) ==='
+: > "$CAPTURE"
+printf 'STALE SNAPSHOT EDIT\n' >> "$WORK/state/dashboard.live.md"
+run_ng out err rc dashboard put --body-file "$WORK/state/dashboard.live.md"
+assert_eq        "exit 1"                            "$rc" "1"
+assert_contains  "die names the snapshot"            "$err" "read-only \`get --stat\` snapshot"
+calls=$(cat "$CAPTURE" 2>/dev/null || true)
+assert_not_contains "no PATCH from the snapshot"     "$calls" "-X PATCH"
+# Same file through a non-canonical spelling: the guard compares resolved paths.
+run_ng out err rc dashboard put --body-file "$WORK/state/../state/dashboard.live.md"
+assert_eq        "exit 1 via a ../ alias"            "$rc" "1"
+# A copy of the snapshot elsewhere is the operator's deliberate choice.
+cp "$WORK/state/dashboard.live.md" "$WORK/copied-snapshot.md"
+run_ng out err rc dashboard put --body-file "$WORK/copied-snapshot.md"
+assert_eq        "exit 0 for a copy at another path" "$rc" "0"
+
 echo '=== ng dashboard get --bogus → exit 1, unknown flag ==='
 run_ng out err rc dashboard get --bogus
 assert_eq        "exit 1"                            "$rc" "1"

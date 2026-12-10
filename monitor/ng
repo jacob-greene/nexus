@@ -4440,7 +4440,8 @@ _dashboard_stat_render() {
     done < <(_dashboard_stats_tsv "$file")
     printf '\n  budgets: %s per section, %s entries per section, %s per entry\n' \
         "$DASH_MAX_SECTION_BYTES" "$DASH_MAX_SECTION_ENTRIES" "$DASH_MAX_ENTRY_BYTES"
-    printf '  body NOT printed (the point of --stat); full text cached at %s\n' "$DASH_STAT_CACHE"
+    printf '  body NOT printed (the point of --stat); read-only snapshot at %s\n' "$DASH_STAT_CACHE"
+    printf '  to edit: run `ng dashboard get`, edit %s, then `ng dashboard put --body-file` it\n' "$DASH_CACHE"
 }
 
 # `ng dashboard validate [--body-file <path> | body on stdin]` — check a candidate
@@ -4579,6 +4580,14 @@ cmd_dashboard_put() {
     # still works after the local vars go out of scope on RETURN
     # (set -u otherwise complains about unbound variables).
     trap "rm -f '$tmp_new' '$tmp_full' '$tmp_merged'" RETURN
+    # The `get --stat` snapshot is never an edit surface: it is only as
+    # fresh as the last `--stat`, and every schema guard below passes on
+    # a stale well-formed body, so pushing it silently reverts any publish
+    # made since. Refuse it by resolved path (#209).
+    if [[ -n "$body_file" && -e "$body_file" && -e "$DASH_STAT_CACHE" ]] \
+       && [[ "$(realpath -- "$body_file")" == "$(realpath -- "$DASH_STAT_CACHE")" ]]; then
+        die "refusing --body-file $body_file: that is the read-only \`get --stat\` snapshot and may be stale; run \`ng dashboard get\`, edit $DASH_CACHE, and put that"
+    fi
     _read_body "$body_file" > "$tmp_new"
     [[ -s "$tmp_new" ]] || die "empty dashboard body"
 
