@@ -122,8 +122,31 @@ cch_resolve_claude() {
     return 1
 }
 
+# Print a PATH with repeated entries removed, first occurrence kept.
+# Command lookup takes the first match, so the result resolves every
+# command exactly as the input does.
+#
+# WHY (cc-eval-341, jacob-greene/nexus#223): every harness launch string
+# carries PATH inside a `tmux new-window` command. Nested shell init can
+# prepend the same entries on each level; one evaluator session had a
+# 15,646-byte PATH with 265 entries, 23 of them unique. The launch
+# command then passed 16 KB, over the tmux 2.6 message limit. tmux
+# printed `failed to send command`, no window opened, and the gate
+# reported RED on every scenario, which reads like a candidate failure.
+_cch_dedupe_path() {
+    local IFS=: entry out="" seen=":"
+    for entry in $1; do
+        [[ "$seen" == *":$entry:"* ]] && continue
+        seen+="$entry:"
+        out+="${out:+:}$entry"
+    done
+    printf '%s' "$out"
+}
+
 # Bring up the run: tmpdir, mock backend, isolated config + tmux socket.
 cch_setup() {
+    # Before anything reads PATH: every launch string interpolates it.
+    PATH=$(_cch_dedupe_path "$PATH"); export PATH
     CLAUDE_BIN=$(cch_resolve_claude) || { echo "cch_setup: no claude binary" >&2; return 1; }
     export CLAUDE_BIN
 
