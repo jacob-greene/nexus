@@ -110,6 +110,9 @@ ng dashboard get --stat               # size breakdown ONLY — never the body
   writes the body to `.state/dashboard.live.md` so you can read it
   deliberately if you still need it. It never writes
   `.state/dashboard.md`, so it is safe to run mid-edit.
+  The snapshot is read-only and goes stale at the next `put`; never
+  edit it. `put` refuses it as a `--body-file`. To edit, run plain `get`
+  and edit `.state/dashboard.md`.
 
 ## The dashboard is size-bounded — it is a surface, not a log
 
