@@ -500,9 +500,14 @@ which blocks the orchestrator from ever dispatching AskUserQuestion)
 is missing, stale, or corrupt.
 
 Detection combines a **shape** gate (the chip-bar's two final options,
-`Type something.` + `Chat about this`) with a **live-ness** gate (the
-navigation footer `Esc to cancel` must appear in the bottom few
-non-blank lines, where a live overlay always renders it). The
+`Type something.` + `Chat about this`, up to cc 2.1.337; a numbered
+`N. Type something else` row from cc 2.1.339) with a **live-ness** gate
+(the navigation footer `Esc to cancel` must appear in the bottom few
+non-blank lines, where a live overlay always renders it). For the
+newer render the footer must also carry a dialog key hint (`to
+navigate`, `enter to select` or `space to toggle`) before `esc to
+cancel`, any case, because a permission prompt also ends on `esc to
+cancel`. The
 bottom-anchoring discriminates a genuinely-blocking overlay from a
 pane that merely *quotes* the literals (a worker summarising TUI
 state) — quoted text and the normal REPL chrome push the footer above

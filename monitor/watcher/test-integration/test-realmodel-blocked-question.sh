@@ -6,9 +6,12 @@
 # AskUserQuestion selection overlay by having the mock emit an
 # AskUserQuestion tool_use, then asserts monitor/pane-state.sh detects
 # the chip-bar overlay as state=blocked (the dialog-guard Layer-B path:
-# `Type something.` + `Chat about this`). This is the live analogue of
-# the synthetic blocked-askuq fixture, proving the detection holds
-# against the bytes the real TUI actually renders.
+# `Type something.` + `Chat about this` up to cc 2.1.337; the
+# `N. Type something else` row plus a bottom `esc to cancel` footer
+# from cc 2.1.339). This is the live analogue of the synthetic
+# blocked-askuq fixture and the captured blocked-askuq-cc2.1.341
+# fixture, proving the detection holds against the bytes the real TUI
+# actually renders.
 #
 # Gated on RUN_CC_HARNESS=1 (+ node + a resolvable claude binary);
 # self-skips otherwise. See monitor/cc-harness/README.md.
@@ -35,6 +38,9 @@ cch_send "$win" "ask me which color"
 wait_for "AskUserQuestion overlay -> blocked" 20 -- cch_state_is "$win" blocked
 pane=$(cch_capture "$win")
 assert_contains "overlay shows the question" "$pane" "Which color"
-assert_contains "overlay shows the free-form chip" "$pane" "Type something."
+# `Type something` without the trailing period: the chip reads
+# `Type something.` up to cc 2.1.337 and `Type something else` from
+# cc 2.1.339, and the live pin and the candidates span both.
+assert_contains "overlay shows the free-form chip" "$pane" "Type something"
 
 th_summary_and_exit
